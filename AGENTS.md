@@ -19,9 +19,9 @@ Read this file before planning, writing docs, editing code, or committing change
 
 ### Spec vs. ADR Separation
 
-- **Specs (`docs/specs/`)** describe product requirements, user flows, functional contracts, and non-functional requirements. Link to ADRs rather than duplicating decision rationale.
+- **Specs (`docs/specs/`)** describe product requirements, user flows, functional contracts, and non-functional requirements. Use zero-padded sequential numbers (`NNNN-short-kebab-title.md`, indexed in [docs/specs/README.md](docs/specs/README.md)) and link to ADRs rather than duplicating decision rationale.
 - **ADRs (`docs/adr/`)** MUST ONLY record the reasoning behind architectural or product decisions discussed in a session. Keep every ADR short, simple, and free of implementation details or code snippets. Every ADR must strictly follow the template in [docs/adr/README.md](docs/adr/README.md) (`Status`, `Date`, `Context`, `Decision`, `Alternatives Considered`, `Consequences`).
-- **Immutability after merge**: Specs (`docs/specs/*.md`) and ADRs (`docs/adr/NNNN-*.md`) are immutable once merged to `main`. Never modify or delete a merged spec or ADR. When requirements or decisions change, create a new spec or ADR that explicitly references and supersedes the earlier one (and update the index in `docs/adr/README.md` when adding a new ADR).
+- **Immutability after merge**: Specs (`docs/specs/NNNN-*.md`) and ADRs (`docs/adr/NNNN-*.md`) are immutable once merged to `main`. Never modify or delete a merged spec or ADR. When requirements or decisions change, create a new spec or ADR that explicitly references and supersedes the earlier one (and update the index in `docs/specs/README.md` or `docs/adr/README.md` when adding a new spec or ADR).
 - **Diagrams**: Every diagram in `docs/specs/` and `docs/adr/` MUST be written in Mermaid (` ```mermaid ` fenced blocks). Never use ASCII box diagrams.
 - **Plans (`docs/plans/`)**: Keep implementation plans inside `docs/plans/` only. Never commit plans to git.
 

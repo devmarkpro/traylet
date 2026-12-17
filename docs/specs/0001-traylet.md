@@ -1,4 +1,6 @@
-# Traylet Product Specification
+# 0001: Traylet Product Specification
+
+- Date: 2026-12-17
 
 Traylet is a public, MIT-licensed desktop host for modular system-tray utilities on Windows 11, macOS, and Debian/Ubuntu Linux. It runs multiple small utilities inside one low-RAM process so personal tools share a single runtime without keeping background WebViews resident in memory.
 

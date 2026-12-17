@@ -25,12 +25,12 @@ Check each item explicitly and report concrete file paths and line numbers for a
    - No plan files are staged or tracked in git (`docs/plans/` must remain gitignored).
    - No stray `docs/superpowers/` files remain committed.
 2. **Spec vs. ADR separation**
-   - `docs/specs/*.md` contains product requirements, flows, and contracts, without bloated architectural rationale dumps.
+   - Every spec uses zero-padded sequential numbering (`docs/specs/NNNN-*.md`), is listed in `docs/specs/README.md`, and contains product requirements, flows, and contracts without bloated architectural rationale dumps.
    - `docs/adr/NNNN-*.md` contains ONLY the reasoning behind decisions made in design sessions, kept short and simple, with zero implementation details or code snippets.
    - Every ADR strictly follows the template in `docs/adr/README.md` (`Status`, `Date`, `Context`, `Decision`, `Alternatives Considered`, `Consequences`) and is listed in `docs/adr/README.md`.
 3. **Immutability of merged specs and ADRs**
-   - Flag as a `Blocker` any edit or deletion of a `docs/specs/*.md` or `docs/adr/NNNN-*.md` file that already exists on `main`.
-   - Only `docs/adr/README.md` may be updated to index new ADRs or note supersession.
+   - Flag as a `Blocker` any edit or deletion of a `docs/specs/NNNN-*.md` or `docs/adr/NNNN-*.md` file that already exists on `main`.
+   - Only `docs/specs/README.md` and `docs/adr/README.md` may be updated to index new specs/ADRs or note supersession.
    - Confirm that any new spec or ADR changing earlier requirements or decisions explicitly references the superseded spec or ADR.
 4. **Mermaid diagrams only**
    - Every diagram in `docs/specs/` and `docs/adr/` uses fenced `mermaid` blocks. Flag any ASCII art or box-drawing diagrams.
