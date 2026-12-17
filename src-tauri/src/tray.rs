@@ -51,8 +51,12 @@ pub async fn refresh_all_tray_visuals(app: &AppHandle) {
     };
     for id in active_ids {
         if id == NEUTRAL_TRAY_ID {
-            let state = app.state::<HostState>();
-            if let Some(tray) = state.tray_icons.lock().await.get(NEUTRAL_TRAY_ID).cloned() {
+            let maybe_tray = {
+                let state = app.state::<HostState>();
+                let guard = state.tray_icons.lock().await;
+                guard.get(NEUTRAL_TRAY_ID).cloned()
+            };
+            if let Some(tray) = maybe_tray {
                 let icon = to_tauri_image(render_neutral_icon(
                     32,
                     HostState::icon_theme(app),

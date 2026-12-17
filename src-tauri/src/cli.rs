@@ -1,11 +1,14 @@
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use traylet_core::config::{canonical_lock_path, default_config_path, resolve_config_path};
+use traylet_core::config::{canonical_lock_path, resolve_config_path};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use traylet_core::config::default_config_path;
 
 #[derive(Debug, Clone)]
 pub struct CliOptions {
     pub config_path: PathBuf,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub custom_config_passed: bool,
     pub open_settings: bool,
 }
@@ -113,9 +116,12 @@ pub fn parse_and_handle_headless() -> CliOptions {
     }
 
     let config_path = resolve_config_path(custom_config.as_deref());
-    let custom_config_passed = canonical_lock_path(&config_path) != canonical_lock_path(&default_config_path());
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let custom_config_passed =
+        canonical_lock_path(&config_path) != canonical_lock_path(&default_config_path());
     CliOptions {
         config_path,
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         custom_config_passed,
         open_settings,
     }
