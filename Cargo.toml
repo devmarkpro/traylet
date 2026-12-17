@@ -2,6 +2,10 @@
 resolver = "2"
 members = [
     "crates/traylet-core",
+    "src-tauri",
+]
+default-members = [
+    "crates/traylet-core",
 ]
 
 [workspace.package]

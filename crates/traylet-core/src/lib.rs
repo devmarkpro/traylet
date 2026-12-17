@@ -1,3 +1,4 @@
+pub mod anchor;
 pub mod config;
 pub mod icon;
 pub mod module;
