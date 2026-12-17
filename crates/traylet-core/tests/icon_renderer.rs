@@ -81,12 +81,39 @@ fn hindsight_icon_alarming_draws_red_pixels_and_offline_dims_alpha() {
             show_queue_badge: true,
         },
     );
-    let busy = render_hindsight_icon(
+    let busy_one = render_hindsight_icon(
         32,
         IconTheme::DarkTaskbar,
         HindsightIconState {
             status: HindsightBadgeStatus::Busy,
-            queue_count: 4,
+            queue_count: 1,
+            show_queue_badge: true,
+        },
+    );
+    let busy_nine = render_hindsight_icon(
+        32,
+        IconTheme::DarkTaskbar,
+        HindsightIconState {
+            status: HindsightBadgeStatus::Busy,
+            queue_count: 9,
+            show_queue_badge: true,
+        },
+    );
+    let busy_processing_only = render_hindsight_icon(
+        32,
+        IconTheme::DarkTaskbar,
+        HindsightIconState {
+            status: HindsightBadgeStatus::Busy,
+            queue_count: 0,
+            show_queue_badge: false,
+        },
+    );
+    let idle = render_hindsight_icon(
+        32,
+        IconTheme::DarkTaskbar,
+        HindsightIconState {
+            status: HindsightBadgeStatus::Idle,
+            queue_count: 0,
             show_queue_badge: true,
         },
     );
@@ -94,7 +121,9 @@ fn hindsight_icon_alarming_draws_red_pixels_and_offline_dims_alpha() {
     assert_eq!(alarm.rgba.len(), 32 * 32 * 4);
     assert!(has_red_dominant_pixel(&alarm));
     assert!(mean_alpha(&offline) < mean_alpha(&alarm));
-    assert_ne!(busy.rgba, offline.rgba);
+    assert_ne!(busy_one.rgba, offline.rgba);
+    assert_ne!(busy_one.rgba, busy_nine.rgba);
+    assert_ne!(busy_processing_only.rgba, idle.rgba);
 }
 
 #[test]

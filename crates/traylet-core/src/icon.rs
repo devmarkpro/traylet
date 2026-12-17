@@ -309,18 +309,68 @@ pub fn render_hindsight_icon(size: u32, theme: IconTheme, state: HindsightIconSt
     stroke_line(&mut pixmap, cx, cy - sf * 0.16, cx - sf * 0.16, cy + sf * 0.04, stroke_w * 0.65, main_color);
     stroke_line(&mut pixmap, cx, cy - sf * 0.16, cx + sf * 0.16, cy + sf * 0.04, stroke_w * 0.65, main_color);
 
-    // Status corner badge for Busy or Alarming (when not pure template offline)
+    // Status corner badge for Alarming or Busy
     if is_alarming {
         let dot_r = (sf * 0.14).max(2.5);
         fill_circle(&mut pixmap, sf * 0.82, sf * 0.20, dot_r + 1.0, Color::from_rgba8(20, 20, 22, 220));
         fill_circle(&mut pixmap, sf * 0.82, sf * 0.20, dot_r, Color::from_rgba8(239, 68, 68, 255));
-    } else if state.status == HindsightBadgeStatus::Busy && state.show_queue_badge && state.queue_count > 0 {
-        let dot_r = (sf * 0.16).max(2.8);
-        fill_circle(&mut pixmap, sf * 0.80, sf * 0.20, dot_r + 1.0, Color::from_rgba8(20, 20, 22, 220));
-        fill_circle(&mut pixmap, sf * 0.80, sf * 0.20, dot_r, accent_color(theme));
+    } else if state.status == HindsightBadgeStatus::Busy {
+        if state.show_queue_badge && state.queue_count > 0 && s >= 22 {
+            let badge_r = (sf * 0.21).max(4.5);
+            let bx = sf - badge_r - 0.5;
+            let by = badge_r + 0.5;
+            fill_circle(&mut pixmap, bx, by, badge_r + 1.0, Color::from_rgba8(20, 20, 22, 220));
+            fill_circle(&mut pixmap, bx, by, badge_r, accent_color(theme));
+            let glyph = if state.queue_count > 9 {
+                '+'
+            } else {
+                char::from(b'0' + state.queue_count as u8)
+            };
+            draw_micro_glyph(&mut pixmap, bx, by, glyph, Color::from_rgba8(255, 255, 255, 255));
+        } else {
+            let dot_r = (sf * 0.14).max(2.5);
+            fill_circle(&mut pixmap, sf * 0.82, sf * 0.20, dot_r + 1.0, Color::from_rgba8(20, 20, 22, 220));
+            fill_circle(&mut pixmap, sf * 0.82, sf * 0.20, dot_r, accent_color(theme));
+        }
     }
 
     pixmap_to_rgba(&pixmap)
+}
+
+fn draw_micro_glyph(pixmap: &mut Pixmap, cx: f32, cy: f32, ch: char, color: Color) {
+    // 3x5 pixel bitmap glyphs for crisp queue counts 1..=9 and '+'
+    let rows: [u8; 5] = match ch {
+        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+        '2' => [0b111, 0b001, 0b111, 0b100, 0b111],
+        '3' => [0b111, 0b001, 0b111, 0b001, 0b111],
+        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+        '5' => [0b111, 0b100, 0b111, 0b001, 0b111],
+        '6' => [0b111, 0b100, 0b111, 0b101, 0b111],
+        '7' => [0b111, 0b001, 0b001, 0b010, 0b010],
+        '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+        '9' => [0b111, 0b101, 0b111, 0b001, 0b111],
+        '+' => [0b000, 0b010, 0b111, 0b010, 0b000],
+        _ => [0b000, 0b000, 0b010, 0b000, 0b000],
+    };
+    let scale = (pixmap.width() as f32 / 24.0).clamp(1.0, 2.0);
+    let ox = (cx - 1.5 * scale).round();
+    let oy = (cy - 2.5 * scale).round();
+    let paint = make_paint(color);
+    for (ry, bits) in rows.iter().enumerate() {
+        for rx in 0..3 {
+            if (bits >> (2 - rx)) & 1 == 1 {
+                if let Some(rect) = Rect::from_xywh(
+                    ox + rx as f32 * scale,
+                    oy + ry as f32 * scale,
+                    scale,
+                    scale,
+                ) {
+                    let path = PathBuilder::from_rect(rect);
+                    pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+                }
+            }
+        }
+    }
 }
 
 /// Render the minimal Traylet emblem used when all modules are disabled.

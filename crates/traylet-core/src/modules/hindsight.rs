@@ -594,6 +594,14 @@ impl HindsightModule {
     }
 
     pub async fn poll_once(&self, include_metrics: bool) -> HindsightSnapshot {
+        self.poll_once_at(include_metrics, Utc::now()).await
+    }
+
+    pub async fn poll_once_at(
+        &self,
+        include_metrics: bool,
+        now: DateTime<Utc>,
+    ) -> HindsightSnapshot {
         let _guard = self.poll_lock.lock().await;
         let cfg = self.config();
 
@@ -853,7 +861,7 @@ impl HindsightModule {
             st.totals = t;
             st.loaded = true;
             st.loading = false;
-            st.updated_at = Some(Utc::now());
+            st.updated_at = Some(now);
             if !new_error.is_empty() {
                 reset_insights(&mut st);
             }
@@ -861,7 +869,7 @@ impl HindsightModule {
         };
 
         if view_open && new_error.is_empty() {
-            self.refresh_insights(&cfg, tok).await;
+            self.refresh_insights(&cfg, tok, now).await;
         }
         if cfg.check_for_updates {
             self.check_updates_if_due().await;
@@ -870,8 +878,8 @@ impl HindsightModule {
         self.build_snapshot()
     }
 
-    async fn refresh_insights(&self, cfg: &HindsightConfig, tok: Option<&str>) {
-        let (banks, include_llm, want_history, bank_key, busy_banks) = {
+    async fn refresh_insights(&self, cfg: &HindsightConfig, tok: Option<&str>, now: DateTime<Utc>) {
+        let (banks, include_llm, stale_history, want_history, bank_key, busy_banks) = {
             let st = self.state.read().expect("lock poisoned");
             let bank_key = st
                 .banks
@@ -881,9 +889,10 @@ impl HindsightModule {
                 .join("\n");
             let stale = st
                 .history_at
-                .map(|at| (Utc::now() - at).num_seconds() >= 60)
-                .unwrap_or(true);
-            let want_history = bank_key != st.history_bank_key || stale;
+                .map(|at| (now - at).num_seconds() >= 60)
+                .unwrap_or(false);
+            let missing_complete = st.history_at.is_none();
+            let want_history = bank_key != st.history_bank_key || stale || missing_complete;
             let busy: Vec<(String, String)> = st
                 .banks
                 .iter()
@@ -897,6 +906,7 @@ impl HindsightModule {
                     .map(|b| b.id.clone())
                     .collect::<Vec<_>>(),
                 st.llm_trace_enabled,
+                stale,
                 want_history,
                 bank_key,
                 busy,
@@ -966,10 +976,11 @@ impl HindsightModule {
             return;
         }
 
-        // Prepare per-bank cache (expire wholesale if stale for same bank_key, else retain valid banks)
+        // Prepare per-bank cache: expire wholesale whenever the previous completed
+        // snapshot is >= 60s stale; otherwise retain valid bank IDs for partial retry.
         let (mut mem_cache, mut llm_cache) = {
             let st = self.state.read().expect("lock poisoned");
-            if st.history_at.is_some() && st.history_bank_key == bank_key {
+            if stale_history {
                 (HashMap::new(), HashMap::new())
             } else {
                 let ids: HashSet<&str> = banks.iter().map(String::as_str).collect();
@@ -1027,8 +1038,10 @@ impl HindsightModule {
         st.llm_history_cache = llm_cache;
         st.history = history;
         if mem_complete && llm_complete {
-            st.history_at = Some(Utc::now());
+            st.history_at = Some(now);
             st.history_bank_key = bank_key;
+        } else {
+            st.history_at = None;
         }
     }
 
@@ -1203,7 +1216,13 @@ impl TrayModule for HindsightModule {
             ServerStatus::Loading => "Hindsight: Checking...".to_string(),
             ServerStatus::Offline => "Hindsight: Offline".to_string(),
             ServerStatus::Unauthorized => "Hindsight: Unauthorized".to_string(),
-            ServerStatus::Degraded => "Hindsight: Degraded".to_string(),
+            ServerStatus::Degraded => {
+                if !snap.totals.stats_complete {
+                    "Hindsight: Degraded (partial stats)".to_string()
+                } else {
+                    "Hindsight: Degraded".to_string()
+                }
+            }
             _ => format!(
                 "Hindsight: {} · {} queued · {} failed",
                 snap.status_label,
@@ -1216,7 +1235,13 @@ impl TrayModule for HindsightModule {
             ServerStatus::Loading => "Hindsight: checking...".to_string(),
             ServerStatus::Offline => format!("Hindsight: offline ({})", cfg.api_url),
             ServerStatus::Unauthorized => "Hindsight: unauthorized".to_string(),
-            ServerStatus::Degraded => "Hindsight: degraded".to_string(),
+            ServerStatus::Degraded => {
+                if !snap.totals.stats_complete {
+                    "Hindsight: degraded (some bank stats unavailable; totals partial)".to_string()
+                } else {
+                    "Hindsight: degraded".to_string()
+                }
+            }
             _ => {
                 let mut lines = vec![format!("Hindsight: {}", snap.status_label)];
                 lines.push(format!(
@@ -1276,7 +1301,7 @@ fn compute_status(st: &InternalState) -> ServerStatus {
     if !st.error_code.is_empty() {
         return ServerStatus::Degraded;
     }
-    if !st.health.healthy || !st.health.database_ok {
+    if !st.health.healthy || !st.health.database_ok || !st.totals.stats_complete {
         return ServerStatus::Degraded;
     }
     if st.totals.failed > 0 || st.totals.failed_consolidation > 0 {
@@ -1284,9 +1309,6 @@ fn compute_status(st: &InternalState) -> ServerStatus {
     }
     if st.totals.pending > 0 || st.totals.processing > 0 {
         return ServerStatus::Busy;
-    }
-    if !st.totals.stats_complete {
-        return ServerStatus::Degraded;
     }
     ServerStatus::Idle
 }

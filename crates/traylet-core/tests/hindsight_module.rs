@@ -363,3 +363,159 @@ async fn rejects_oversized_body_and_compares_semver_releases() {
     assert_eq!(snap.error_code, "too-large");
     assert!(!snap.reachable);
 }
+
+#[tokio::test]
+async fn partial_bank_stats_forces_degraded_even_when_another_bank_is_busy() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "healthy",
+            "database": "connected"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "api_version": "0.9.5"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "banks": [
+                { "bank_id": "busy_bank", "name": "Busy" },
+                { "bank_id": "broken_bank", "name": "Broken" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/busy_bank/stats"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pending_operations": 3,
+            "failed_operations": 1
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/broken_bank/stats"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let module = HindsightModule::new(HindsightConfig {
+        api_url: server.uri(),
+        check_for_updates: false,
+        ..HindsightConfig::default()
+    });
+    let snap = module.poll_once(false).await;
+    assert!(!snap.totals.stats_complete);
+    assert_eq!(snap.status, ServerStatus::Degraded);
+    assert!(snap.is_alarming);
+    assert!(snap.meta_text.contains("partial"));
+    assert!(module.tray_presentation().tooltip.contains("partial"));
+}
+
+#[tokio::test]
+async fn expired_60s_history_cache_preserves_succeeded_banks_during_partial_retry() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "healthy",
+            "database": "connected"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "api_version": "0.9.5",
+            "features": { "llm_trace": false }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "banks": [
+                { "bank_id": "a", "name": "A" },
+                { "bank_id": "b", "name": "B" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/a/stats"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "total_nodes": 1 })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/b/stats"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "total_nodes": 1 })))
+        .mount(&server)
+        .await;
+
+    let today_key = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let a_calls = Arc::new(AtomicUsize::new(0));
+    let a_calls_c = a_calls.clone();
+    let t_a = today_key.clone();
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/a/stats/memories-timeseries"))
+        .respond_with(move |_: &wiremock::Request| {
+            a_calls_c.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!({
+                "buckets": [{ "time": format!("{t_a}T00:00:00Z"), "world": 2, "experience": 0, "observation": 0 }]
+            }))
+        })
+        .mount(&server)
+        .await;
+
+    // Bank B succeeds on poll 1 (t=0), fails on poll 2 (t=65s expiry), succeeds on poll 3 (t=70s retry)
+    let b_calls = Arc::new(AtomicUsize::new(0));
+    let b_calls_c = b_calls.clone();
+    let t_b = today_key;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/b/stats/memories-timeseries"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = b_calls_c.fetch_add(1, Ordering::SeqCst);
+            if n == 1 {
+                ResponseTemplate::new(500)
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "buckets": [{ "time": format!("{t_b}T00:00:00Z"), "world": 3, "experience": 0, "observation": 0 }]
+                }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let module = HindsightModule::new(HindsightConfig {
+        api_url: server.uri(),
+        check_for_updates: false,
+        ..HindsightConfig::default()
+    });
+    module.set_view_open(true).await;
+
+    let t0 = chrono::Utc::now();
+    let s1 = module.poll_once_at(false, t0).await;
+    assert!(!s1.history.partial);
+    assert_eq!(a_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 1);
+
+    // At t0 + 65s, cache expires wholesale -> bank A fetched (2), bank B fails (2)
+    let s2 = module.poll_once_at(false, t0 + chrono::Duration::seconds(65)).await;
+    assert!(s2.history.partial);
+    assert_eq!(a_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 2);
+
+    // At t0 + 70s, partial retry must keep bank A cached (still 2!) and only retry bank B (3)
+    let s3 = module.poll_once_at(false, t0 + chrono::Duration::seconds(70)).await;
+    assert!(!s3.history.partial);
+    assert_eq!(a_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(s3.history.facts, 5);
+}
