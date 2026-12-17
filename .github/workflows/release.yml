@@ -6,11 +6,68 @@ on:
       - "v*"
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
+  create-release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create-release.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read and validate version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version)")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$VERSION" ]; then
+            echo "Error: tag '$REF_NAME' does not match src-tauri/tauri.conf.json version 'v$VERSION'" >&2
+            exit 1
+          fi
+
+      - name: Create or reuse draft release
+        id: create-release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const version = process.env.VERSION;
+            const tagName = `v${version}`;
+            const { data: releases } = await github.rest.repos.listReleases({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100,
+            });
+            const existing = releases.find((r) => r.tag_name === tagName);
+            if (existing) {
+              return existing.id;
+            }
+            const { data: created } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tagName,
+              name: `Traylet ${tagName}`,
+              body: [
+                `Cross-platform release bundles for Traylet ${tagName}:`,
+                "",
+                "- Windows 11: NSIS installer (.exe) and MSI package",
+                "- macOS: .dmg and .app bundles (Apple Silicon and Intel)",
+                "- Debian / Ubuntu Linux: .deb package and .AppImage",
+              ].join("\n"),
+              draft: true,
+              prerelease: false,
+            });
+            return created.id;
+
   publish-tauri:
+    needs: create-release
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +104,9 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             libssl-dev \
-            patchelf
+            patchelf \
+            file \
+            xdg-utils
 
       - name: Install and build UI
         working-directory: ui
@@ -62,9 +121,5 @@ jobs:
         with:
           projectPath: .
           tauriScript: bun ui/node_modules/@tauri-apps/cli/tauri.js
-          tagName: v__VERSION__
-          releaseName: "Traylet v__VERSION__"
-          releaseBody: "Cross-platform release bundles for Windows, macOS, and Linux."
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
