@@ -28,13 +28,17 @@ Check each item explicitly and report concrete file paths and line numbers for a
    - `docs/specs/*.md` contains product requirements, flows, and contracts, without bloated architectural rationale dumps.
    - `docs/adr/NNNN-*.md` contains ONLY the reasoning behind decisions made in design sessions, kept short and simple, with zero implementation details or code snippets.
    - Every ADR strictly follows the template in `docs/adr/README.md` (`Status`, `Date`, `Context`, `Decision`, `Alternatives Considered`, `Consequences`) and is listed in `docs/adr/README.md`.
-3. **Mermaid diagrams only**
+3. **Immutability of merged specs and ADRs**
+   - Flag as a `Blocker` any edit or deletion of a `docs/specs/*.md` or `docs/adr/NNNN-*.md` file that already exists on `main`.
+   - Only `docs/adr/README.md` may be updated to index new ADRs or note supersession.
+   - Confirm that any new spec or ADR changing earlier requirements or decisions explicitly references the superseded spec or ADR.
+4. **Mermaid diagrams only**
    - Every diagram in `docs/specs/` and `docs/adr/` uses fenced `mermaid` blocks. Flag any ASCII art or box-drawing diagrams.
-4. **Platform UI/UX guidelines compliance**
+5. **Platform UI/UX guidelines compliance**
    - For any UI, CSS, icon, window, or tray change, verify alignment with `docs/guidelines/platform-ui-ux.md` across macOS, Windows 11, and Debian/Ubuntu Linux.
-5. **Public repository hygiene**
+6. **Public repository hygiene**
    - Flag any committed secrets, tokens, private URLs, personal app-alias lists, or employer-specific names/widgets.
-6. **CLAUDE.md / AGENTS.md / .agents symlink parity**
+7. **CLAUDE.md / AGENTS.md / .agents symlink parity**
    - Confirm `CLAUDE.md` stays synced with `AGENTS.md` and `.agents/agents` points to `.claude/agents`.
 
 ## Output Format

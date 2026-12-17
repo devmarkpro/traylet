@@ -21,6 +21,7 @@ Read this file before planning, writing docs, editing code, or committing change
 
 - **Specs (`docs/specs/`)** describe product requirements, user flows, functional contracts, and non-functional requirements. Link to ADRs rather than duplicating decision rationale.
 - **ADRs (`docs/adr/`)** MUST ONLY record the reasoning behind architectural or product decisions discussed in a session. Keep every ADR short, simple, and free of implementation details or code snippets. Every ADR must strictly follow the template in [docs/adr/README.md](docs/adr/README.md) (`Status`, `Date`, `Context`, `Decision`, `Alternatives Considered`, `Consequences`).
+- **Immutability after merge**: Specs (`docs/specs/*.md`) and ADRs (`docs/adr/NNNN-*.md`) are immutable once merged to `main`. Never modify or delete a merged spec or ADR. When requirements or decisions change, create a new spec or ADR that explicitly references and supersedes the earlier one (and update the index in `docs/adr/README.md` when adding a new ADR).
 - **Diagrams**: Every diagram in `docs/specs/` and `docs/adr/` MUST be written in Mermaid (` ```mermaid ` fenced blocks). Never use ASCII box diagrams.
 - **Plans (`docs/plans/`)**: Keep implementation plans inside `docs/plans/` only. Never commit plans to git.
 
@@ -31,7 +32,7 @@ Read this file before planning, writing docs, editing code, or committing change
 ## Mandatory Review Before Finalizing Specs, ADRs, or Major Changes
 
 - Use **Gemini 4 Carbon** (when available in your harness; otherwise the highest-capability frontier reviewer model) to review specs, ADRs, and major architectural changes.
-- Run the repository reviewer agent at `.claude/agents/repo-standards-reviewer.md` (symlinked at `.agents/agents/repo-standards-reviewer.md`) before committing specs, ADRs, guidelines, or cross-cutting PR changes so directory placement, ADR template compliance, Mermaid diagrams, platform UI guidelines, and privacy rules are always verified.
+- Run the repository reviewer agent at `.claude/agents/repo-standards-reviewer.md` (symlinked at `.agents/agents/repo-standards-reviewer.md`) before committing specs, ADRs, guidelines, or cross-cutting PR changes so directory placement, ADR template compliance, immutability of merged specs/ADRs, Mermaid diagrams, platform UI guidelines, and privacy rules are always verified.
 
 ## Workspace Layout and Verification
 

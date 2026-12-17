@@ -6,6 +6,10 @@ ADRs in this directory record ONLY the reasoning behind significant technical an
 
 Use zero-padded sequential numbers: `NNNN-short-kebab-title.md` (for example, `0001-tauri-v2-multi-icon-lazy-webview-host.md`).
 
+## Immutability
+
+Merged ADRs (`NNNN-*.md`) are immutable once merged to `main`. Never edit a merged ADR file. When a past decision changes, create a new ADR that explicitly references the earlier one in its `Supersedes` line (and optionally note the supersession next to the old entry in the Index below without touching the old ADR file).
+
 ## Template
 
 Every new ADR must use these exact sections:
@@ -13,8 +17,9 @@ Every new ADR must use these exact sections:
 ```markdown
 # NNNN: Short Decision Title
 
-- Status: Proposed | Accepted | Superseded by NNNN
+- Status: Proposed | Accepted
 - Date: YYYY-MM-DD
+- Supersedes: [MMMM](MMMM-old-decision.md) (optional; include only when superseding an earlier ADR)
 
 ## Context
 
