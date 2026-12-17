@@ -1,0 +1,285 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --accent: #0067c0;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --danger: #d9383a;
+  --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+  --warning: #d97706;
+  --warning-soft: color-mix(in srgb, var(--warning) 16%, transparent);
+  --success: #16a34a;
+  --success-soft: color-mix(in srgb, var(--success) 14%, transparent);
+
+  --radius-outer: 8px;
+  --radius-card: 6px;
+  --radius-control: 4px;
+  --border-width: 1px;
+  --motion-duration: 120ms;
+  --motion-ease: ease-out;
+  --enter-offset-y: 0px;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------------- macOS (Liquid Glass & Vibrancy) ---------------- */
+:root[data-platform="macos"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif;
+  --accent: #0a84ff;
+  --radius-outer: 12px;
+  --radius-card: 8px;
+  --radius-control: 6px;
+  --border-width: 0.5px;
+  --motion-duration: 120ms;
+  --motion-ease: ease-out;
+  --enter-offset-y: 0px;
+
+  --text-hero: 26px;
+  --text-title: 13px;
+  --text-body: 12px;
+  --text-caption: 11px;
+  --text-micro: 10px;
+}
+
+:root[data-platform="macos"][data-theme="light"] {
+  --surface-window: rgba(246, 246, 248, 0.72);
+  --surface-settings: rgba(245, 245, 247, 0.92);
+  --surface-sidebar: rgba(236, 236, 240, 0.55);
+  --surface-card: rgba(255, 255, 255, 0.45);
+  --surface-control: rgba(0, 0, 0, 0.055);
+  --surface-control-hover: rgba(0, 0, 0, 0.095);
+  --surface-input: rgba(255, 255, 255, 0.78);
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --specular-top: transparent;
+  --text-primary: rgba(0, 0, 0, 0.88);
+  --text-secondary: rgba(0, 0, 0, 0.56);
+  --bar-muted: rgba(0, 0, 0, 0.22);
+  --bar-empty: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-platform="macos"][data-theme="dark"] {
+  --surface-window: rgba(30, 30, 34, 0.72);
+  --surface-settings: rgba(32, 32, 36, 0.90);
+  --surface-sidebar: rgba(24, 24, 28, 0.52);
+  --surface-card: rgba(255, 255, 255, 0.06);
+  --surface-control: rgba(255, 255, 255, 0.08);
+  --surface-control-hover: rgba(255, 255, 255, 0.13);
+  --surface-input: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --specular-top: rgba(255, 255, 255, 0.14);
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(255, 255, 255, 0.62);
+  --bar-muted: rgba(255, 255, 255, 0.28);
+  --bar-empty: rgba(255, 255, 255, 0.10);
+}
+
+/* ---------------- Windows 11 (Fluent 2) ---------------- */
+:root[data-platform="windows"] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", sans-serif;
+  --radius-outer: 8px;
+  --radius-card: 6px;
+  --radius-control: 4px;
+  --border-width: 1px;
+  --motion-duration: 120ms;
+  --motion-ease: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --enter-offset-y: 6px;
+
+  --text-hero: 28px;
+  --text-title: 13px;
+  --text-body: 13px;
+  --text-caption: 11.5px;
+  --text-micro: 11px;
+}
+
+:root[data-platform="windows"][data-theme="light"] {
+  --accent: #0067c0;
+  --surface-window: rgba(249, 249, 249, 0.88);
+  --surface-settings: rgba(243, 243, 243, 0.94);
+  --surface-sidebar: transparent;
+  --surface-card: rgba(255, 255, 255, 0.72);
+  --surface-control: rgba(0, 0, 0, 0.045);
+  --surface-control-hover: rgba(0, 0, 0, 0.08);
+  --surface-input: rgba(255, 255, 255, 0.88);
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --specular-top: rgba(255, 255, 255, 0.75);
+  --text-primary: rgba(0, 0, 0, 0.89);
+  --text-secondary: rgba(0, 0, 0, 0.60);
+  --bar-muted: rgba(0, 0, 0, 0.24);
+  --bar-empty: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-platform="windows"][data-theme="dark"] {
+  --accent: #4cc2ff;
+  --surface-window: rgba(32, 32, 32, 0.88);
+  --surface-settings: rgba(28, 28, 28, 0.92);
+  --surface-sidebar: transparent;
+  --surface-card: rgba(255, 255, 255, 0.055);
+  --surface-control: rgba(255, 255, 255, 0.065);
+  --surface-control-hover: rgba(255, 255, 255, 0.105);
+  --surface-input: rgba(255, 255, 255, 0.06);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --specular-top: rgba(255, 255, 255, 0.10);
+  --text-primary: rgba(255, 255, 255, 0.94);
+  --text-secondary: rgba(255, 255, 255, 0.68);
+  --bar-muted: rgba(255, 255, 255, 0.28);
+  --bar-empty: rgba(255, 255, 255, 0.10);
+}
+
+/* ---------------- Debian / Ubuntu Linux (GNOME HIG / libadwaita) ---------------- */
+:root[data-platform="linux"] {
+  --font-sans: "Ubuntu Sans", "Cantarell", "Inter", system-ui, sans-serif;
+  --accent: #3584e4;
+  --radius-outer: 12px;
+  --radius-card: 12px;
+  --radius-control: 6px;
+  --border-width: 1px;
+  --motion-duration: 150ms;
+  --motion-ease: ease-out;
+  --enter-offset-y: 0px;
+
+  --text-hero: 24px;
+  --text-title: 13px;
+  --text-body: 13px;
+  --text-caption: 11.5px;
+  --text-micro: 11px;
+}
+
+:root[data-platform="linux"][data-theme="light"] {
+  --surface-window: #fafafa;
+  --surface-settings: #fafafa;
+  --surface-sidebar: #f2f2f2;
+  --surface-header: #f2f2f2;
+  --surface-card: #ffffff;
+  --surface-control: rgba(0, 0, 0, 0.06);
+  --surface-control-hover: rgba(0, 0, 0, 0.10);
+  --surface-input: #ffffff;
+  --border-subtle: rgba(0, 0, 0, 0.09);
+  --specular-top: transparent;
+  --text-primary: rgba(0, 0, 0, 0.86);
+  --text-secondary: rgba(0, 0, 0, 0.58);
+  --bar-muted: rgba(0, 0, 0, 0.22);
+  --bar-empty: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-platform="linux"][data-theme="dark"] {
+  --surface-window: #242424;
+  --surface-settings: #242424;
+  --surface-sidebar: #2b2b2b;
+  --surface-header: #2b2b2b;
+  --surface-card: #303030;
+  --surface-control: rgba(255, 255, 255, 0.08);
+  --surface-control-hover: rgba(255, 255, 255, 0.13);
+  --surface-input: #383838;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --specular-top: transparent;
+  --text-primary: rgba(255, 255, 255, 0.94);
+  --text-secondary: rgba(255, 255, 255, 0.68);
+  --bar-muted: rgba(255, 255, 255, 0.28);
+  --bar-empty: rgba(255, 255, 255, 0.10);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration: 0ms;
+    --enter-offset-y: 0px;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+.micro-label {
+  font-size: var(--text-micro);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: var(--border-width) solid var(--border-subtle);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-duration) var(--motion-ease), opacity var(--motion-duration) var(--motion-ease);
+}
+
+.pill-btn:hover:not(:disabled) {
+  background: var(--surface-control-hover);
+}
+
+.pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pill-btn.primary {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+
+.pill-btn.warn {
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+  color: var(--warning);
+}
+
+.scroll-thin::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: var(--bar-muted);
+  border-radius: 999px;
+}
