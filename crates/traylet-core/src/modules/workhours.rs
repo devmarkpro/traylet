@@ -4,7 +4,8 @@ use crate::module::{
     TrayPresentation,
 };
 use crate::net::{
-    build_safe_http_client, fetch_bounded_bytes, is_canonical_loopback_host, normalize_base_url,
+    build_safe_http_client, encode_path_segment, fetch_bounded_bytes, is_canonical_loopback_host,
+    normalize_base_url,
 };
 use crate::schema::{
     ConfigField, ConfigSchema, ConfigSection, FieldKind, FieldValue, ModuleDescriptor,
@@ -850,7 +851,7 @@ impl WorkHoursModule {
         if !online || afk_bucket.is_empty() {
             return false;
         }
-        let encoded_bucket: String = url::form_urlencoded::byte_serialize(afk_bucket.as_bytes()).collect();
+        let encoded_bucket = encode_path_segment(&afk_bucket);
         let url = format!(
             "{}/api/0/buckets/{}/heartbeat?pulsetime=1",
             cfg.api_url, encoded_bucket

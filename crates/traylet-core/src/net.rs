@@ -110,6 +110,22 @@ pub fn token_allowed_for_url(url_str: &str) -> bool {
     false
 }
 
+/// Percent-encode a URL path segment using RFC 3986 unreserved characters (`A-Za-z0-9-._~`).
+pub fn encode_path_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
 /// Clean an API token from file or environment: first non-empty line, trimmed,
 /// strips optional `Bearer ` prefix, printable ASCII (`0x21..=0x7E`), max 4096 chars.
 pub fn clean_token(raw: &str) -> String {
