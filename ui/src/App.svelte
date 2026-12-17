@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
   import { getPlatformInfo, listenEvent } from "./lib/ipc";
   import type { PlatformKind, ThemeKind } from "./lib/types";
+  import HindsightView from "./views/HindsightView.svelte";
   import SettingsView from "./views/SettingsView.svelte";
+  import WorkHoursView from "./views/WorkHoursView.svelte";
 
   let platform = $state<PlatformKind>("windows");
   let theme = $state<ThemeKind>("dark");
@@ -60,8 +62,12 @@
   });
 </script>
 
-{#if parsed.kind === "settings"}
+{#if parsed.kind === "popover" && parsed.moduleId === "workhours"}
+  <WorkHoursView {platform} />
+{:else if parsed.kind === "popover" && parsed.moduleId === "hindsight"}
+  <HindsightView {platform} />
+{:else if parsed.kind === "settings"}
   <SettingsView {platform} {configPath} initialTab={parsed.tab} />
 {:else}
-  <div class="placeholder">Loading module {parsed.moduleId}...</div>
+  <SettingsView {platform} {configPath} initialTab="general" />
 {/if}
