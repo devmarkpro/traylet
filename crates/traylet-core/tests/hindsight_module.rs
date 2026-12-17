@@ -519,3 +519,101 @@ async fn expired_60s_history_cache_preserves_succeeded_banks_during_partial_retr
     assert_eq!(b_calls.load(Ordering::SeqCst), 3);
     assert_eq!(s3.history.facts, 5);
 }
+
+#[tokio::test]
+async fn non_ascii_history_timestamps_do_not_panic_and_partial_cache_expires_after_60s() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "healthy",
+            "database": "connected"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "api_version": "0.9.5",
+            "features": { "llm_trace": true }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "banks": [
+                { "bank_id": "a", "name": "A" },
+                { "bank_id": "b", "name": "B" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/a/stats"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "total_nodes": 1 })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/b/stats"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "total_nodes": 1 })))
+        .mount(&server)
+        .await;
+
+    let today_key = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let a_mem_calls = Arc::new(AtomicUsize::new(0));
+    let a_mem_c = a_mem_calls.clone();
+    let t_a = today_key.clone();
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/a/stats/memories-timeseries"))
+        .respond_with(move |_: &wiremock::Request| {
+            a_mem_c.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!({
+                "buckets": [
+                    { "time": "2026-12-\u{00e9}17T00:00:00Z", "world": 1, "experience": 0, "observation": 0 },
+                    { "time": format!("{t_a}T00:00:00Z"), "world": 4, "experience": 0, "observation": 0 }
+                ]
+            }))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/a/llm-requests/stats"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "buckets": [
+                { "time": "12345678\u{2603}00", "total": 1, "statuses": {}, "tokens": { "input": 1, "output": 1, "total": 2 } }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/b/stats/memories-timeseries"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/default/banks/b/llm-requests/stats"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let module = HindsightModule::new(HindsightConfig {
+        api_url: server.uri(),
+        check_for_updates: false,
+        ..HindsightConfig::default()
+    });
+    module.set_view_open(true).await;
+
+    let t0 = chrono::Utc::now();
+    let s1 = module.poll_once_at(false, t0).await;
+    assert!(s1.history.partial);
+    assert_eq!(a_mem_calls.load(Ordering::SeqCst), 1);
+
+    // At t0 + 10s, bank A entry is fresh and remains cached
+    let _ = module.poll_once_at(false, t0 + chrono::Duration::seconds(10)).await;
+    assert_eq!(a_mem_calls.load(Ordering::SeqCst), 1);
+
+    // At t0 + 65s, even though history_at stayed None due to bank B failing, bank A expires and refetches
+    let _ = module.poll_once_at(false, t0 + chrono::Duration::seconds(65)).await;
+    assert_eq!(a_mem_calls.load(Ordering::SeqCst), 2);
+}

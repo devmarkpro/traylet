@@ -44,11 +44,13 @@
       try {
         const initial = await getModuleSnapshot<HindsightSnapshot>("hindsight");
         if (active) snap = initial;
+      } catch {
+        // Wait for module-state-updated broadcast if initial snapshot fetch fails.
       } finally {
         requestAnimationFrame(() => notifyUiReady("popover"));
       }
 
-      unlisten = await listenEvent<{ module_id: string; payload: HindsightSnapshot }>(
+      const un = await listenEvent<{ module_id: string; payload: HindsightSnapshot }>(
         "module-state-updated",
         (ev) => {
           if (ev.module_id === "hindsight" && active) {
@@ -57,6 +59,11 @@
           }
         }
       );
+      if (!active) {
+        un();
+      } else {
+        unlisten = un;
+      }
     })();
 
     return () => {

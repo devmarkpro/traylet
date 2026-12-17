@@ -4,8 +4,6 @@
   "description": "Default capability for Traylet popover and settings windows",
   "windows": ["popover", "settings"],
   "permissions": [
-    "core:default",
-    "dialog:default",
-    "opener:default"
+    "core:default"
   ]
 }

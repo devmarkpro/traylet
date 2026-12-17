@@ -25,7 +25,7 @@ pub fn get_platform_info(app: AppHandle, state: State<'_, HostState>) -> Platfor
     PlatformInfoPayload {
         platform: HostState::platform_str(),
         theme: HostState::current_theme(&app),
-        accent_hex: None,
+        accent_hex: HostState::accent_hex(),
         config_path: state.config_path.to_string_lossy().to_string(),
     }
 }
@@ -216,7 +216,7 @@ pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn close_popover(app: AppHandle) {
-    lifecycle::hide_popover(&app).await;
+    lifecycle::hide_popover(&app, false).await;
 }
 
 #[tauri::command]
@@ -248,6 +248,7 @@ pub async fn disable_module_internal(app: &AppHandle, module_id: &str) -> Result
 
 pub async fn apply_config_and_reload(app: &AppHandle, next_cfg: AppConfig) {
     let state = app.state::<HostState>();
+    let _reload_guard = state.reload_lock.lock().await;
     let wh_cfg: WorkHoursConfig =
         ConfigStore::module_config(&next_cfg, WORKHOURS_MODULE_ID).unwrap_or_default();
     let hs_cfg: HindsightConfig =
@@ -271,11 +272,9 @@ pub async fn apply_config_and_reload(app: &AppHandle, next_cfg: AppConfig) {
 
 pub async fn spawn_poll_loops(app: &AppHandle) {
     let state = app.state::<HostState>();
-    {
-        let mut tasks = state.poll_tasks.lock().await;
-        for handle in tasks.drain(..) {
-            handle.abort();
-        }
+    let mut tasks = state.poll_tasks.lock().await;
+    for handle in tasks.drain(..) {
+        handle.abort();
     }
 
     let cfg = state.config.read().expect("lock poisoned").clone();
@@ -333,7 +332,7 @@ pub async fn spawn_poll_loops(app: &AppHandle) {
         new_handles.push(jh);
     }
 
-    *state.poll_tasks.lock().await = new_handles;
+    *tasks = new_handles;
 }
 
 fn json_to_toml(val: &serde_json::Value) -> Result<toml::Value, String> {

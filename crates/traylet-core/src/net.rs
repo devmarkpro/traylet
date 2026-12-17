@@ -71,10 +71,7 @@ pub fn normalize_base_url(raw: &str) -> String {
 /// Strict canonical loopback check: accepts `localhost`, `::1` / `[::1]`,
 /// or canonical decimal `127.0.0.0/8` IPv4 addresses (rejects leading zeros and DNS lookalikes).
 pub fn is_canonical_loopback_host(host: &str) -> bool {
-    let mut h = host.trim().to_ascii_lowercase();
-    while h.ends_with('.') {
-        h.pop();
-    }
+    let h = host.trim().to_ascii_lowercase();
     if h == "localhost" || h == "::1" || h == "[::1]" {
         return true;
     }

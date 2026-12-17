@@ -22,6 +22,7 @@ pub async fn rebuild_trays(app: &AppHandle) {
         let mut guard = state.tray_icons.lock().await;
         guard.drain().map(|(id, _)| id).collect()
     };
+    state.last_menu_keys.lock().await.clear();
     for id in old_ids {
         let _ = app.remove_tray_by_id(&id);
     }
@@ -42,6 +43,111 @@ pub async fn rebuild_trays(app: &AppHandle) {
     }
 }
 
+pub async fn refresh_all_tray_visuals(app: &AppHandle) {
+    let active_ids: Vec<String> = {
+        let state = app.state::<HostState>();
+        let guard = state.tray_icons.lock().await;
+        guard.keys().cloned().collect()
+    };
+    for id in active_ids {
+        if id == NEUTRAL_TRAY_ID {
+            let state = app.state::<HostState>();
+            if let Some(tray) = state.tray_icons.lock().await.get(NEUTRAL_TRAY_ID).cloned() {
+                let icon = to_tauri_image(render_neutral_icon(
+                    32,
+                    HostState::icon_theme(app),
+                    TrayletNeutralIconState { active: false },
+                ));
+                if cfg!(target_os = "macos") {
+                    let _ = tray.set_icon_templated(Some(icon));
+                } else {
+                    let _ = tray.set_icon(Some(icon));
+                }
+            }
+        } else {
+            let _ = update_tray_visual(app, &id).await;
+        }
+    }
+}
+
+/// Global menu dispatcher registered once in `App::setup`.
+pub fn handle_app_menu_event(app: &AppHandle, event_id: &str) {
+    if event_id == "traylet:quit" {
+        app.exit(0);
+        return;
+    }
+    if event_id == "traylet:settings" {
+        let app_c = app.clone();
+        tauri::async_runtime::spawn(async move {
+            lifecycle::open_settings_window(&app_c, None).await;
+        });
+        return;
+    }
+
+    for module_id in [WORKHOURS_MODULE_ID, HINDSIGHT_MODULE_ID] {
+        let mod_prefix = format!("{module_id}:");
+        if let Some(rest) = event_id.strip_prefix(&mod_prefix) {
+            handle_module_menu_rest(app, module_id, rest);
+            return;
+        }
+    }
+}
+
+fn handle_module_menu_rest(app: &AppHandle, module_id: &str, rest: &str) {
+    match rest {
+        "open_view" => {
+            let app_c = app.clone();
+            let mod_c = module_id.to_string();
+            tauri::async_runtime::spawn(async move {
+                lifecycle::open_or_toggle_popover(&app_c, &mod_c, None).await;
+            });
+        }
+        "settings" => {
+            let app_c = app.clone();
+            let mod_c = module_id.to_string();
+            tauri::async_runtime::spawn(async move {
+                lifecycle::open_settings_window(&app_c, Some(&mod_c)).await;
+            });
+        }
+        "disable" => {
+            let app_c = app.clone();
+            let mod_c = module_id.to_string();
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::commands::disable_module_internal(&app_c, &mod_c).await;
+            });
+        }
+        _ => {
+            if let Some(action_id) = rest.strip_prefix("action:") {
+                if action_id == "open_dashboard" {
+                    let state = app.state::<HostState>();
+                    let url = if module_id == WORKHOURS_MODULE_ID {
+                        state.workhours.read().expect("lock poisoned").config().api_url
+                    } else {
+                        state
+                            .hindsight
+                            .read()
+                            .expect("lock poisoned")
+                            .config()
+                            .dashboard_url
+                    };
+                    if traylet_core::net::is_safe_external_url(&url) {
+                        let _ = app.opener().open_url(url, None::<&str>);
+                    }
+                    return;
+                }
+                let app_c = app.clone();
+                let mod_c = module_id.to_string();
+                let act_c = action_id.to_string();
+                tauri::async_runtime::spawn(async move {
+                    let _ =
+                        crate::commands::invoke_module_action_internal(&app_c, &mod_c, &act_c)
+                            .await;
+                });
+            }
+        }
+    }
+}
+
 async fn register_neutral_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = to_tauri_image(render_neutral_icon(
         32,
@@ -57,16 +163,6 @@ async fn register_neutral_tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Traylet (all modules disabled)")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "linux"))
-        .on_menu_event(|app, ev| match ev.id().as_ref() {
-            "traylet:settings" => {
-                let app_c = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    lifecycle::open_settings_window(&app_c, None).await;
-                });
-            }
-            "traylet:quit" => app.exit(0),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -105,6 +201,7 @@ async fn register_module_tray(app: &AppHandle, module_id: &str) -> tauri::Result
         }
     };
 
+    let menu_key = menu_state_key(&presentation);
     let menu = build_module_menu(app, module_id, &presentation)?;
     let builder = TrayIconBuilder::with_id(module_id)
         .icon_templated(to_tauri_image(rgba_icon))
@@ -119,13 +216,9 @@ async fn register_module_tray(app: &AppHandle, module_id: &str) -> tauri::Result
         builder
     };
 
-    let mod_id_menu = module_id.to_string();
     let mod_id_click = module_id.to_string();
 
     let tray = builder
-        .on_menu_event(move |app, ev| {
-            handle_module_menu_event(app, &mod_id_menu, ev.id().as_ref());
-        })
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -144,6 +237,11 @@ async fn register_module_tray(app: &AppHandle, module_id: &str) -> tauri::Result
         })
         .build(app)?;
 
+    state
+        .last_menu_keys
+        .lock()
+        .await
+        .insert(module_id.to_string(), menu_key);
     state
         .tray_icons
         .lock()
@@ -204,10 +302,33 @@ pub async fn update_tray_visual(app: &AppHandle, module_id: &str) -> tauri::Resu
         let _ = tray.set_title(title_opt);
     }
 
-    if let Ok(menu) = build_module_menu(app, module_id, &presentation) {
-        let _ = tray.set_menu(Some(menu));
+    let next_key = menu_state_key(&presentation);
+    let menu_changed = {
+        let mut keys = state.last_menu_keys.lock().await;
+        if keys.get(module_id).map(String::as_str) != Some(next_key.as_str()) {
+            keys.insert(module_id.to_string(), next_key);
+            true
+        } else {
+            false
+        }
+    };
+
+    if menu_changed {
+        if let Ok(menu) = build_module_menu(app, module_id, &presentation) {
+            let _ = tray.set_menu(Some(menu));
+        }
     }
     Ok(())
+}
+
+fn menu_state_key(pres: &TrayPresentation) -> String {
+    let mut parts = Vec::with_capacity(pres.menu_items.len() + 1);
+    #[cfg(target_os = "linux")]
+    parts.push(pres.linux_summary.clone());
+    for item in &pres.menu_items {
+        parts.push(format!("{}:{}:{}", item.action_id, item.label, item.enabled));
+    }
+    parts.join("|")
 }
 
 fn build_module_menu(
@@ -281,62 +402,6 @@ fn build_module_menu(
     let quit_item = MenuItem::with_id(app, "traylet:quit", "Quit Traylet", true, None::<&str>)?;
     menu.append(&quit_item)?;
     Ok(menu)
-}
-
-fn handle_module_menu_event(app: &AppHandle, module_id: &str, event_id: &str) {
-    if event_id == "traylet:quit" {
-        app.exit(0);
-        return;
-    }
-
-    if event_id == format!("{module_id}:open_view") {
-        let app_c = app.clone();
-        let mod_c = module_id.to_string();
-        tauri::async_runtime::spawn(async move {
-            lifecycle::open_or_toggle_popover(&app_c, &mod_c, None).await;
-        });
-        return;
-    }
-
-    if event_id == format!("{module_id}:settings") {
-        let app_c = app.clone();
-        let mod_c = module_id.to_string();
-        tauri::async_runtime::spawn(async move {
-            lifecycle::open_settings_window(&app_c, Some(&mod_c)).await;
-        });
-        return;
-    }
-
-    if event_id == format!("{module_id}:disable") {
-        let app_c = app.clone();
-        let mod_c = module_id.to_string();
-        tauri::async_runtime::spawn(async move {
-            let _ = crate::commands::disable_module_internal(&app_c, &mod_c).await;
-        });
-        return;
-    }
-
-    let prefix = format!("{module_id}:action:");
-    if let Some(action_id) = event_id.strip_prefix(&prefix) {
-        if action_id == "open_dashboard" {
-            let state = app.state::<HostState>();
-            let url = if module_id == WORKHOURS_MODULE_ID {
-                state.workhours.read().expect("lock poisoned").config().api_url
-            } else {
-                state.hindsight.read().expect("lock poisoned").config().dashboard_url
-            };
-            if traylet_core::net::is_safe_external_url(&url) {
-                let _ = app.opener().open_url(url, None::<&str>);
-            }
-            return;
-        }
-        let app_c = app.clone();
-        let mod_c = module_id.to_string();
-        let act_c = action_id.to_string();
-        tauri::async_runtime::spawn(async move {
-            let _ = crate::commands::invoke_module_action_internal(&app_c, &mod_c, &act_c).await;
-        });
-    }
 }
 
 fn to_tauri_image(icon: traylet_core::icon::RgbaIcon) -> Image<'static> {

@@ -73,6 +73,12 @@ pub fn resolve_config_path(cli_override: Option<&Path>) -> PathBuf {
     resolve_config_path_with_env(cli_override, env_cfg.as_deref(), xdg_cfg.as_deref())
 }
 
+/// Resolve the OS default `config.toml` path ignoring `--config` and `TRAYLET_CONFIG`.
+pub fn default_config_path() -> PathBuf {
+    let xdg_cfg = std::env::var("XDG_CONFIG_HOME").ok();
+    resolve_config_path_with_env(None, None, xdg_cfg.as_deref())
+}
+
 /// Deterministic helper for testing config path resolution without mutating process env.
 pub fn resolve_config_path_with_env(
     cli_override: Option<&Path>,
@@ -167,14 +173,15 @@ impl ConfigStore {
     /// Atomically save `config` to `path` via a temp file in the same directory and rename.
     /// Preserves unknown top-level, `[general]`, and `[modules.*]` keys already on disk.
     pub fn save_atomic(path: &Path, config: &AppConfig) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
+        let target_path = resolve_write_target(path)?;
+        if let Some(parent) = target_path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
             }
         }
 
-        let mut doc = if path.exists() {
-            let existing = fs::read_to_string(path)?;
+        let mut doc = if target_path.exists() {
+            let existing = fs::read_to_string(&target_path)?;
             existing
                 .parse::<DocumentMut>()
                 .map_err(|e| ConfigError::Parse(e.to_string()))?
@@ -198,14 +205,15 @@ impl ConfigStore {
         }
 
         let serialized = doc.to_string();
-        let parent_dir = path
+        let parent_dir = target_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         let mut tmp = NamedTempFile::new_in(parent_dir)?;
         tmp.write_all(serialized.as_bytes())?;
         tmp.flush()?;
-        tmp.persist(path).map_err(|e| ConfigError::Io(e.error))?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&target_path).map_err(|e| ConfigError::Io(e.error))?;
         Ok(())
     }
 
@@ -246,9 +254,35 @@ impl ConfigStore {
     }
 }
 
+fn resolve_write_target(path: &Path) -> Result<PathBuf, ConfigError> {
+    let mut current = path.to_path_buf();
+    for _ in 0..16 {
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let link_target = fs::read_link(&current)?;
+                current = if link_target.is_absolute() {
+                    link_target
+                } else {
+                    current
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(link_target)
+                };
+            }
+            _ => break,
+        }
+    }
+    Ok(current)
+}
+
 fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> &'a mut Table {
     if !parent.get(key).map(|i| i.is_table()).unwrap_or(false) {
-        let mut t = Table::new();
+        let converted = parent
+            .get(key)
+            .and_then(|i| i.as_inline_table())
+            .map(|inline| inline.clone().into_table());
+        let mut t = converted.unwrap_or_default();
         t.set_implicit(false);
         parent.insert(key, Item::Table(t));
     }

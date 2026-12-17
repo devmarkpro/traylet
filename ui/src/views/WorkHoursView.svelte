@@ -32,11 +32,13 @@
       try {
         const initial = await getModuleSnapshot<WorkHoursSnapshot>("workhours");
         if (active) snap = initial;
+      } catch {
+        // Wait for module-state-updated broadcast if initial snapshot fetch fails.
       } finally {
         requestAnimationFrame(() => notifyUiReady("popover"));
       }
 
-      unlisten = await listenEvent<{ module_id: string; payload: WorkHoursSnapshot }>(
+      const un = await listenEvent<{ module_id: string; payload: WorkHoursSnapshot }>(
         "module-state-updated",
         (ev) => {
           if (ev.module_id === "workhours" && active) {
@@ -44,6 +46,11 @@
           }
         }
       );
+      if (!active) {
+        un();
+      } else {
+        unlisten = un;
+      }
     })();
 
     return () => {

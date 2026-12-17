@@ -56,6 +56,25 @@
     }
   });
 
+  function formatError(err: unknown, fallback: string): string {
+    if (err instanceof Error && err.message.trim()) return err.message;
+    if (typeof err === "string" && err.trim()) return err;
+    return fallback;
+  }
+
+  function selectTab(tab: string) {
+    activeTab = tab;
+    if (typeof window !== "undefined") {
+      window.location.hash = tab === "general" ? "#/settings" : `#/settings/${tab}`;
+    }
+  }
+
+  $effect(() => {
+    if (initialTab && (initialTab === "general" || schemaList.some((m) => m.id === initialTab))) {
+      activeTab = initialTab;
+    }
+  });
+
   onMount(async () => {
     try {
       const [schemas, cfg, auto] = await Promise.all([
@@ -72,7 +91,7 @@
     } catch (err) {
       statusBanner = {
         ok: false,
-        text: err instanceof Error ? err.message : "Failed to load settings",
+        text: formatError(err, "Failed to load settings"),
       };
     } finally {
       loading = false;
@@ -181,7 +200,7 @@
     } catch (err) {
       statusBanner = {
         ok: false,
-        text: err instanceof Error ? err.message : String(err),
+        text: formatError(err, "Failed to save settings"),
       };
     } finally {
       saving = false;
@@ -197,7 +216,7 @@
     } catch (err) {
       statusBanner = {
         ok: false,
-        text: err instanceof Error ? err.message : String(err),
+        text: formatError(err, "Failed to reload configuration"),
       };
     }
   }
@@ -209,7 +228,7 @@
     } catch (err) {
       statusBanner = {
         ok: false,
-        text: err instanceof Error ? err.message : "Could not update Start at Login",
+        text: formatError(err, "Could not update Start at Login"),
       };
     } finally {
       autostartBusy = false;
@@ -226,7 +245,7 @@
         ...testResult,
         [modId]: {
           ok: false,
-          message: err instanceof Error ? err.message : "Test failed",
+          message: formatError(err, "Test failed"),
         },
       };
     } finally {
@@ -258,7 +277,7 @@
           type="button"
           class="nav-item"
           class:active={activeTab === "general"}
-          onclick={() => (activeTab = "general")}
+          onclick={() => selectTab("general")}
         >
           <span>General</span>
         </button>
@@ -271,7 +290,7 @@
             type="button"
             class="nav-item"
             class:active={activeTab === mod.id}
-            onclick={() => (activeTab = mod.id)}
+            onclick={() => selectTab(mod.id)}
           >
             <span class="nav-label">{mod.display_name}</span>
             <span class="dot" class:on={enabled} title={enabled ? "Enabled" : "Disabled"}></span>

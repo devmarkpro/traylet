@@ -9,6 +9,7 @@
   let platform = $state<PlatformKind>("windows");
   let theme = $state<ThemeKind>("dark");
   let configPath = $state("~/.config/traylet/config.toml");
+  let platformReady = $state(false);
   let routeHash = $state(typeof window !== "undefined" ? window.location.hash : "#/settings");
 
   function syncRootAttributes(p: PlatformKind, t: ThemeKind, accent?: string | null) {
@@ -21,30 +22,57 @@
   }
 
   onMount(() => {
+    let active = true;
     const onHash = () => {
       routeHash = window.location.hash || "#/settings";
     };
     window.addEventListener("hashchange", onHash);
 
+    const mediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const onMediaChange = (ev: MediaQueryListEvent) => {
+      if (!active) return;
+      theme = ev.matches ? "dark" : "light";
+      syncRootAttributes(platform, theme);
+    };
+    mediaQuery?.addEventListener("change", onMediaChange);
+
     let unlistenTheme: (() => void) | undefined;
     (async () => {
-      const info = await getPlatformInfo();
-      platform = info.platform;
-      theme = info.theme;
-      configPath = info.configPath;
-      syncRootAttributes(platform, theme, info.accentHex);
+      try {
+        const info = await getPlatformInfo();
+        if (!active) return;
+        platform = info.platform;
+        theme = info.theme;
+        configPath = info.configPath;
+        syncRootAttributes(platform, theme, info.accentHex);
+      } finally {
+        if (active) {
+          platformReady = true;
+        }
+      }
 
-      unlistenTheme = await listenEvent<{ theme: ThemeKind; accentHex?: string | null }>(
+      const un = await listenEvent<{ theme: ThemeKind; accentHex?: string | null }>(
         "platform-theme-changed",
         (ev) => {
+          if (!active) return;
           theme = ev.theme;
           syncRootAttributes(platform, theme, ev.accentHex);
         }
       );
+      if (!active) {
+        un();
+      } else {
+        unlistenTheme = un;
+      }
     })();
 
     return () => {
+      active = false;
       window.removeEventListener("hashchange", onHash);
+      mediaQuery?.removeEventListener("change", onMediaChange);
       unlistenTheme?.();
     };
   });
@@ -62,12 +90,14 @@
   });
 </script>
 
-{#if parsed.kind === "popover" && parsed.moduleId === "workhours"}
-  <WorkHoursView {platform} />
-{:else if parsed.kind === "popover" && parsed.moduleId === "hindsight"}
-  <HindsightView {platform} />
-{:else if parsed.kind === "settings"}
-  <SettingsView {platform} {configPath} initialTab={parsed.tab} />
-{:else}
-  <SettingsView {platform} {configPath} initialTab="general" />
+{#if platformReady}
+  {#if parsed.kind === "popover" && parsed.moduleId === "workhours"}
+    <WorkHoursView {platform} />
+  {:else if parsed.kind === "popover" && parsed.moduleId === "hindsight"}
+    <HindsightView {platform} />
+  {:else if parsed.kind === "settings"}
+    <SettingsView {platform} {configPath} initialTab={parsed.tab} />
+  {:else}
+    <SettingsView {platform} {configPath} initialTab="general" />
+  {/if}
 {/if}

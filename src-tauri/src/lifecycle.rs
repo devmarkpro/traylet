@@ -1,8 +1,10 @@
-use crate::state::HostState;
+use crate::state::{HostState, PlatformThemeChangedEvent};
+use crate::tray;
 use crate::vibrancy;
+use std::time::{Duration, Instant};
 use tauri::{
-    AppHandle, LogicalSize, Manager, Size, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, Size, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use traylet_core::anchor::RectI32;
 use traylet_core::module::TrayModule;
@@ -11,6 +13,8 @@ use traylet_core::modules::workhours::WORKHOURS_MODULE_ID;
 
 pub const POPOVER_LABEL: &str = "popover";
 pub const SETTINGS_LABEL: &str = "settings";
+
+const BLUR_TOGGLE_DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub fn popover_logical_size(module_id: &str) -> (f64, f64) {
     match module_id {
@@ -44,10 +48,17 @@ pub async fn open_or_toggle_popover(
     anchor_rect: Option<RectI32>,
 ) {
     let state = app.state::<HostState>();
+    let _popover_guard = state.popover_lock.lock().await;
     cancel_teardown(&state).await;
 
     if let Some(rect) = anchor_rect {
         *state.last_anchor_rect.lock().await = Some(rect);
+    }
+
+    if let Some((last_mod, when)) = state.last_blur_hide.lock().await.take() {
+        if last_mod == module_id && when.elapsed() < BLUR_TOGGLE_DEBOUNCE {
+            return;
+        }
     }
 
     let previous_active = state.active_popover_module.lock().await.clone();
@@ -55,7 +66,7 @@ pub async fn open_or_toggle_popover(
     if let Some(win) = app.get_webview_window(POPOVER_LABEL) {
         let is_visible = win.is_visible().unwrap_or(false);
         if is_visible && previous_active.as_deref() == Some(module_id) {
-            hide_popover(app).await;
+            hide_popover_locked(app, false).await;
             return;
         }
 
@@ -76,7 +87,6 @@ pub async fn open_or_toggle_popover(
         return;
     }
 
-    *state.active_popover_module.lock().await = Some(module_id.to_string());
     let (w, h) = popover_logical_size(module_id);
     let url = WebviewUrl::App(format!("index.html#/popover/{module_id}").into());
 
@@ -99,6 +109,7 @@ pub async fn open_or_toggle_popover(
         return;
     };
 
+    *state.active_popover_module.lock().await = Some(module_id.to_string());
     vibrancy::apply_popover_surface(&win);
     position_popover_if_anchored(&win, *state.last_anchor_rect.lock().await, w, h);
 
@@ -107,14 +118,25 @@ pub async fn open_or_toggle_popover(
         WindowEvent::Focused(false) => {
             let app_c = app_for_ev.clone();
             tauri::async_runtime::spawn(async move {
-                hide_popover(&app_c).await;
+                hide_popover(&app_c, true).await;
             });
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let app_c = app_for_ev.clone();
             tauri::async_runtime::spawn(async move {
-                hide_popover(&app_c).await;
+                hide_popover(&app_c, false).await;
+            });
+        }
+        WindowEvent::ThemeChanged(theme) => {
+            let app_c = app_for_ev.clone();
+            let next_theme = if matches!(theme, tauri::Theme::Light) {
+                "light"
+            } else {
+                "dark"
+            };
+            tauri::async_runtime::spawn(async move {
+                emit_theme_update(&app_c, next_theme).await;
             });
         }
         _ => {}
@@ -124,12 +146,29 @@ pub async fn open_or_toggle_popover(
     trigger_module_refresh(app.clone(), module_id.to_string());
 }
 
-pub async fn hide_popover(app: &AppHandle) {
+pub async fn hide_popover(app: &AppHandle, from_blur: bool) {
     let state = app.state::<HostState>();
+    let _popover_guard = state.popover_lock.lock().await;
+    hide_popover_locked(app, from_blur).await;
+}
+
+async fn hide_popover_locked(app: &AppHandle, from_blur: bool) {
+    let state = app.state::<HostState>();
+    let was_visible = app
+        .get_webview_window(POPOVER_LABEL)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
     if let Some(win) = app.get_webview_window(POPOVER_LABEL) {
         let _ = win.hide();
     }
     let active = state.active_popover_module.lock().await.clone();
+    if from_blur && was_visible {
+        if let Some(ref mod_id) = active {
+            *state.last_blur_hide.lock().await = Some((mod_id.clone(), Instant::now()));
+        }
+    } else if !from_blur {
+        *state.last_blur_hide.lock().await = None;
+    }
     if let Some(active) = active {
         set_module_view_open(&state, &active, false).await;
     }
@@ -155,7 +194,9 @@ async fn schedule_idle_teardown(app: AppHandle) {
 
     let app_c = app.clone();
     let handle = tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        let state = app_c.state::<HostState>();
+        let _popover_guard = state.popover_lock.lock().await;
         if let Some(win) = app_c
             .get_webview_window(POPOVER_LABEL)
             .filter(|w| !w.is_visible().unwrap_or(false))
@@ -196,7 +237,32 @@ pub async fn open_settings_window(app: &AppHandle, tab: Option<&str>) {
 
     if let Ok(win) = builder.build() {
         vibrancy::apply_settings_surface(&win);
+        let app_for_ev = app.clone();
+        win.on_window_event(move |event| {
+            if let WindowEvent::ThemeChanged(theme) = event {
+                let app_c = app_for_ev.clone();
+                let next_theme = if matches!(theme, tauri::Theme::Light) {
+                    "light"
+                } else {
+                    "dark"
+                };
+                tauri::async_runtime::spawn(async move {
+                    emit_theme_update(&app_c, next_theme).await;
+                });
+            }
+        });
     }
+}
+
+pub async fn emit_theme_update(app: &AppHandle, theme: &'static str) {
+    let _ = app.emit(
+        "platform-theme-changed",
+        PlatformThemeChangedEvent {
+            theme,
+            accent_hex: HostState::accent_hex(),
+        },
+    );
+    tray::refresh_all_tray_visuals(app).await;
 }
 
 pub fn notify_ui_ready(app: &AppHandle, window_label: &str) {
@@ -316,7 +382,6 @@ fn trigger_module_refresh(app: AppHandle, module_id: String) {
             m.refresh().await
         };
         let _ = crate::tray::update_tray_visual(&app, &module_id).await;
-        use tauri::Emitter;
         let _ = app.emit(
             "module-state-updated",
             crate::state::ModuleStateUpdatedEvent {

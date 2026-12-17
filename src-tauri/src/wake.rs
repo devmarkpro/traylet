@@ -1,29 +1,60 @@
 use tokio::sync::broadcast;
 
-pub fn spawn_wake_listener(wake_tx: broadcast::Sender<()>) {
+#[cfg(target_os = "windows")]
+pub const WM_TRAYLET_FOCUS_SETTINGS: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+pub fn spawn_os_event_listeners(
+    config_hash: String,
+    wake_tx: broadcast::Sender<()>,
+    theme_tx: broadcast::Sender<()>,
+    focus_settings_tx: broadcast::Sender<()>,
+) {
     #[cfg(target_os = "windows")]
-    spawn_windows_wake_listener(wake_tx);
+    spawn_windows_os_listener(config_hash, wake_tx, theme_tx, focus_settings_tx);
 
     #[cfg(target_os = "macos")]
-    spawn_macos_wake_listener(wake_tx);
+    {
+        let _ = (config_hash, theme_tx, focus_settings_tx);
+        spawn_macos_wake_listener(wake_tx);
+    }
 
     #[cfg(target_os = "linux")]
-    spawn_linux_wake_listener(wake_tx);
+    {
+        let _ = (config_hash, theme_tx, focus_settings_tx);
+        spawn_linux_wake_listener(wake_tx);
+    }
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_windows_wake_listener(wake_tx: broadcast::Sender<()>) {
+fn spawn_windows_os_listener(
+    config_hash: String,
+    wake_tx: broadcast::Sender<()>,
+    theme_tx: broadcast::Sender<()>,
+    focus_settings_tx: broadcast::Sender<()>,
+) {
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-        TranslateMessage, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
-        WM_POWERBROADCAST, WNDCLASSW,
+        TranslateMessage, DEVICE_NOTIFY_WINDOW_HANDLE, MSG, PBT_APMRESUMEAUTOMATIC,
+        PBT_APMRESUMESUSPEND, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW,
+        WS_OVERLAPPEDWINDOW,
     };
 
-    static WAKE_TX: OnceLock<broadcast::Sender<()>> = OnceLock::new();
-    let _ = WAKE_TX.set(wake_tx);
+    struct WindowsEventSenders {
+        wake_tx: broadcast::Sender<()>,
+        theme_tx: broadcast::Sender<()>,
+        focus_settings_tx: broadcast::Sender<()>,
+    }
+
+    static SENDERS: OnceLock<WindowsEventSenders> = OnceLock::new();
+    let _ = SENDERS.set(WindowsEventSenders {
+        wake_tx,
+        theme_tx,
+        focus_settings_tx,
+    });
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -31,18 +62,25 @@ fn spawn_windows_wake_listener(wake_tx: broadcast::Sender<()>) {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if msg == WM_POWERBROADCAST
-            && matches!(wparam as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND)
-        {
-            if let Some(tx) = WAKE_TX.get() {
-                let _ = tx.send(());
+        if let Some(senders) = SENDERS.get() {
+            if msg == WM_POWERBROADCAST
+                && matches!(wparam as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND)
+            {
+                let _ = senders.wake_tx.send(());
+            } else if msg == WM_SETTINGCHANGE {
+                let _ = senders.theme_tx.send(());
+            } else if msg == WM_TRAYLET_FOCUS_SETTINGS {
+                let _ = senders.focus_settings_tx.send(());
             }
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
     std::thread::spawn(move || unsafe {
-        let class_name: Vec<u16> = "TrayletWakeListener\0".encode_utf16().collect();
+        let class_name: Vec<u16> = "TrayletOsEventWindow\0".encode_utf16().collect();
+        let window_title: Vec<u16> = format!("TrayletHost_{config_hash}\0")
+            .encode_utf16()
+            .collect();
         let hinstance = GetModuleHandleW(std::ptr::null());
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
@@ -51,20 +89,25 @@ fn spawn_windows_wake_listener(wake_tx: broadcast::Sender<()>) {
             ..std::mem::zeroed()
         };
         RegisterClassW(&wc);
-        let _hwnd = CreateWindowExW(
-            0,
+        // Hidden top-level window (not HWND_MESSAGE) so broadcast WM_POWERBROADCAST
+        // and WM_SETTINGCHANGE arrive alongside FindWindowW custom-config focus pings.
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
-            class_name.as_ptr(),
+            window_title.as_ptr(),
+            WS_OVERLAPPEDWINDOW,
             0,
             0,
             0,
             0,
-            0,
-            HWND_MESSAGE,
+            std::ptr::null_mut(),
             std::ptr::null_mut(),
             hinstance,
             std::ptr::null(),
         );
+        if !hwnd.is_null() {
+            let _ = RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);

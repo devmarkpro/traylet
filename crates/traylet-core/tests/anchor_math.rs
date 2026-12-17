@@ -1,4 +1,4 @@
-use traylet_core::anchor::{compute_popover_origin, AnchorSide, RectI32, SizeI32};
+use traylet_core::anchor::{compute_popover_origin, infer_anchor_side, AnchorSide, RectI32, SizeI32};
 
 #[test]
 fn windows_bottom_right_taskbar_clamps_inside_work_area() {
@@ -119,4 +119,70 @@ fn left_and_right_vertical_taskbars_place_beside_icon_within_work_area() {
     let right_pos = compute_popover_origin(right_icon, popover, right_work, AnchorSide::Right, 12);
     assert_eq!(right_pos.x, 1848 - 12 - 340);
     assert!(right_pos.y + popover.height <= 1080 - 12);
+}
+
+#[test]
+fn infer_anchor_side_prefers_icon_position_over_larger_dock_gap() {
+    let monitor = RectI32 {
+        x: 0,
+        y: 0,
+        width: 2880,
+        height: 1800,
+    };
+    // macOS: 50px top menu bar + 140px bottom Dock -> Dock gap is larger than menu bar gap.
+    let macos_work = RectI32 {
+        x: 0,
+        y: 50,
+        width: 2880,
+        height: 1610,
+    };
+    let menu_bar_icon = RectI32 {
+        x: 2600,
+        y: 8,
+        width: 44,
+        height: 36,
+    };
+    assert_eq!(
+        infer_anchor_side(monitor, macos_work, menu_bar_icon),
+        AnchorSide::Top
+    );
+
+    // Windows bottom taskbar
+    let win_monitor = RectI32 {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let win_work = RectI32 {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1008,
+    };
+    let win_icon = RectI32 {
+        x: 1840,
+        y: 1020,
+        width: 32,
+        height: 32,
+    };
+    assert_eq!(
+        infer_anchor_side(win_monitor, win_work, win_icon),
+        AnchorSide::Bottom
+    );
+
+    // Auto-hidden taskbar fallback uses vertical half
+    assert_eq!(
+        infer_anchor_side(
+            win_monitor,
+            win_monitor,
+            RectI32 {
+                x: 1800,
+                y: 1040,
+                width: 32,
+                height: 32,
+            }
+        ),
+        AnchorSide::Bottom
+    );
 }

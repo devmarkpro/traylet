@@ -126,6 +126,8 @@ fn loopback_host_validation_rejects_lookalikes() {
     assert!(!is_canonical_loopback_host("127.example.com"));
     assert!(!is_canonical_loopback_host("127.0.0.01"));
     assert!(!is_canonical_loopback_host("127.0.0.256"));
+    assert!(!is_canonical_loopback_host("localhost."));
+    assert!(!is_canonical_loopback_host("127.0.0.1."));
     assert!(!is_canonical_loopback_host("10.0.0.5"));
     assert!(!is_canonical_loopback_host(""));
 }
@@ -274,4 +276,43 @@ fn safe_external_url_allows_only_http_and_https() {
     assert!(!is_safe_external_url("javascript:alert(1)"));
     assert!(!is_safe_external_url("ms-msdt:/id"));
     assert!(!is_safe_external_url("not a url"));
+}
+
+#[test]
+fn inline_tables_preserve_unknown_keys_on_save() {
+    let dir = TempDir::new().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let seed = r#"
+version = 1
+general = { idle_teardown_secs = 60, custom_general = "keep-inline" }
+modules = { workhours = { enabled = true, api_url = "http://localhost:5600", custom_wh = 99 } }
+"#;
+    fs::write(&cfg_path, seed).unwrap();
+
+    let mut cfg = ConfigStore::load(&cfg_path).unwrap().unwrap();
+    cfg.general.idle_teardown_secs = 35;
+    ConfigStore::save_atomic(&cfg_path, &cfg).unwrap();
+
+    let saved = fs::read_to_string(&cfg_path).unwrap();
+    assert!(saved.contains("custom_general = \"keep-inline\""));
+    assert!(saved.contains("custom_wh = 99"));
+    assert!(saved.contains("idle_teardown_secs = 35"));
+}
+
+#[cfg(unix)]
+#[test]
+fn save_atomic_preserves_symlink_target() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("real-config.toml");
+    let link = dir.path().join("config.toml");
+    fs::write(&target, "version = 1\n[general]\nidle_teardown_secs = 45\n").unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let mut cfg = ConfigStore::load(&link).unwrap().unwrap();
+    cfg.general.idle_teardown_secs = 90;
+    ConfigStore::save_atomic(&link, &cfg).unwrap();
+
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    let target_text = fs::read_to_string(&target).unwrap();
+    assert!(target_text.contains("idle_teardown_secs = 90"));
 }

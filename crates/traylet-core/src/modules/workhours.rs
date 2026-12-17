@@ -317,19 +317,27 @@ impl ActivityWatchController for SystemAwController {
     }
 
     fn local_hostnames(&self) -> Vec<String> {
-        let mut names = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut push_unique = |candidate: &str| {
+            let trimmed = candidate.trim();
+            if !trimmed.is_empty()
+                && !names.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed))
+            {
+                names.push(trimmed.to_string());
+            }
+        };
+
+        if let Ok(os_host) = hostname::get() {
+            let s = os_host.to_string_lossy();
+            push_unique(&s);
+        }
         for key in ["COMPUTERNAME", "HOSTNAME"] {
             if let Ok(val) = std::env::var(key) {
-                if !val.trim().is_empty() {
-                    names.push(val);
-                }
+                push_unique(&val);
             }
         }
         if let Ok(etc_host) = std::fs::read_to_string("/etc/hostname") {
-            let trimmed = etc_host.trim();
-            if !trimmed.is_empty() {
-                names.push(trimmed.to_string());
-            }
+            push_unique(&etc_host);
         }
         names
     }
@@ -1238,6 +1246,24 @@ fn aggregate_top_apps(events: &[QueryEvent], aliases: &BTreeMap<String, String>)
     list
 }
 
+fn resolve_day_start<Tz: TimeZone>(
+    tz: &Tz,
+    day: chrono::NaiveDate,
+    fallback: DateTime<Tz>,
+) -> DateTime<Tz> {
+    let naive_mid = day.and_time(NaiveTime::MIN);
+    if let Some(dt) = tz.from_local_datetime(&naive_mid).earliest() {
+        return dt;
+    }
+    for mins in (15..=240).step_by(15) {
+        let candidate = naive_mid + ChronoDuration::minutes(mins);
+        if let Some(dt) = tz.from_local_datetime(&candidate).earliest() {
+            return dt;
+        }
+    }
+    fallback
+}
+
 fn build_timeperiods() -> (Vec<String>, Vec<(String, String, bool)>) {
     let now = Local::now();
     let today = now.date_naive();
@@ -1246,19 +1272,11 @@ fn build_timeperiods() -> (Vec<String>, Vec<(String, String, bool)>) {
 
     for offset in (0..=6_i64).rev() {
         let day = today - ChronoDuration::days(offset);
-        let start_naive = day.and_time(NaiveTime::MIN);
-        let start_local = Local
-            .from_local_datetime(&start_naive)
-            .earliest()
-            .unwrap_or(now);
+        let start_local = resolve_day_start(&Local, day, now);
         let end_local = if offset == 0 {
             now
         } else {
-            let next_day = (day + ChronoDuration::days(1)).and_time(NaiveTime::MIN);
-            Local
-                .from_local_datetime(&next_day)
-                .earliest()
-                .unwrap_or(now)
+            resolve_day_start(&Local, day + ChronoDuration::days(1), now)
         };
         periods.push(format!(
             "{}/{}",
@@ -1272,4 +1290,60 @@ fn build_timeperiods() -> (Vec<String>, Vec<(String, String, bool)>) {
         ));
     }
     (periods, meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_day_start;
+    use chrono::{FixedOffset, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+
+    #[derive(Clone, Copy)]
+    struct MidnightGapTz {
+        gap_day: NaiveDate,
+    }
+
+    impl TimeZone for MidnightGapTz {
+        type Offset = FixedOffset;
+
+        fn from_offset(_offset: &Self::Offset) -> Self {
+            Self {
+                gap_day: NaiveDate::from_ymd_opt(2026, 3, 22).unwrap(),
+            }
+        }
+
+        fn offset_from_local_date(&self, local: &NaiveDate) -> LocalResult<Self::Offset> {
+            let secs = if *local >= self.gap_day { 3600 } else { 0 };
+            LocalResult::Single(FixedOffset::east_opt(secs).unwrap())
+        }
+
+        fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> LocalResult<Self::Offset> {
+            if local.date() == self.gap_day && local.time() < NaiveTime::from_hms_opt(1, 0, 0).unwrap() {
+                return LocalResult::None;
+            }
+            let secs = if local.date() >= self.gap_day { 3600 } else { 0 };
+            LocalResult::Single(FixedOffset::east_opt(secs).unwrap())
+        }
+
+        fn offset_from_utc_date(&self, utc: &chrono::NaiveDate) -> Self::Offset {
+            FixedOffset::east_opt(if *utc >= self.gap_day { 3600 } else { 0 }).unwrap()
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> Self::Offset {
+            FixedOffset::east_opt(if utc.date() >= self.gap_day { 3600 } else { 0 }).unwrap()
+        }
+    }
+
+    #[test]
+    fn resolve_day_start_handles_dst_midnight_gap_without_inverting() {
+        let gap_day = NaiveDate::from_ymd_opt(2026, 3, 22).unwrap();
+        let tz = MidnightGapTz { gap_day };
+        let later_same_day = tz
+            .from_local_datetime(&gap_day.and_hms_opt(12, 0, 0).unwrap())
+            .single()
+            .unwrap();
+        let start = resolve_day_start(&tz, gap_day, later_same_day);
+        assert_eq!(start.naive_local().date(), gap_day);
+        assert_eq!(start.naive_local().time(), NaiveTime::from_hms_opt(1, 0, 0).unwrap());
+        assert!(start < later_same_day);
+    }
 }

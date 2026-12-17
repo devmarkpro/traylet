@@ -1,8 +1,7 @@
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use traylet_core::config::resolve_config_path;
+use traylet_core::config::{canonical_lock_path, default_config_path, resolve_config_path};
 
 #[derive(Debug, Clone)]
 pub struct CliOptions {
@@ -113,8 +112,8 @@ pub fn parse_and_handle_headless() -> CliOptions {
         std::process::exit(code);
     }
 
-    let custom_config_passed = custom_config.is_some();
     let config_path = resolve_config_path(custom_config.as_deref());
+    let custom_config_passed = canonical_lock_path(&config_path) != canonical_lock_path(&default_config_path());
     CliOptions {
         config_path,
         custom_config_passed,
@@ -123,7 +122,7 @@ pub fn parse_and_handle_headless() -> CliOptions {
 }
 
 pub fn config_path_hash(path: &Path) -> String {
-    let canonical = traylet_core::config::canonical_lock_path(path);
+    let canonical = canonical_lock_path(path);
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
     let bytes = hasher.finalize();
@@ -133,15 +132,47 @@ pub fn config_path_hash(path: &Path) -> String {
         .collect::<String>()
 }
 
-/// Exclusive per-config-path lock for isolated `--config <other-path>` instances.
-pub struct CustomConfigLock {
-    _file: File,
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn config_lock_dir(config_path: &Path) -> PathBuf {
+    let dir = config_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(dirs_fallback_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn dirs_fallback_dir() -> Option<PathBuf> {
+    default_config_path().parent().map(Path::to_path_buf)
+}
+
+/// Exclusive per-config-path lock for isolated `--config` / `TRAYLET_CONFIG` instances
+/// on Windows and macOS (Linux uses `tauri-plugin-single-instance` D-Bus IDs directly).
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub struct CustomConfigLock {
+    _file: std::fs::File,
+    #[cfg(target_os = "macos")]
+    sock_path: Option<PathBuf>,
+}
+
+#[cfg(all(any(target_os = "windows", target_os = "macos"), target_os = "macos"))]
+impl Drop for CustomConfigLock {
+    fn drop(&mut self) {
+        if let Some(sock) = &self.sock_path {
+            let _ = std::fs::remove_file(sock);
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn try_acquire_custom_config_lock(path: &Path) -> Option<CustomConfigLock> {
     let hash = config_path_hash(path);
-    let lock_path = std::env::temp_dir().join(format!("traylet-{hash}.lock"));
-    let file = OpenOptions::new()
+    let dir = config_lock_dir(path);
+    let lock_path = dir.join(format!(".traylet-{hash}.lock"));
+    let file = std::fs::OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
@@ -149,15 +180,108 @@ pub fn try_acquire_custom_config_lock(path: &Path) -> Option<CustomConfigLock> {
         .open(lock_path)
         .ok()?;
     if file.try_lock().is_ok() {
-        Some(CustomConfigLock { _file: file })
+        Some(CustomConfigLock {
+            _file: file,
+            #[cfg(target_os = "macos")]
+            sock_path: Some(macos_custom_socket_path(path, &hash)),
+        })
     } else {
         None
     }
 }
 
-pub fn build_auto_launch() -> Result<AutoLaunch, String> {
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn signal_existing_custom_instance(path: &Path) {
+    let hash = config_path_hash(path);
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+        let class_name: Vec<u16> = "TrayletOsEventWindow\0".encode_utf16().collect();
+        let window_title: Vec<u16> = format!("TrayletHost_{hash}\0").encode_utf16().collect();
+        unsafe {
+            let hwnd = FindWindowW(class_name.as_ptr(), window_title.as_ptr());
+            if !hwnd.is_null() {
+                let _ = PostMessageW(hwnd, crate::wake::WM_TRAYLET_FOCUS_SETTINGS, 0, 0);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let sock_path = macos_custom_socket_path(path, &hash);
+        let _ = std::os::unix::net::UnixStream::connect(sock_path);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_custom_socket_path(config_path: &Path, hash: &str) -> PathBuf {
+    let candidate = config_lock_dir(config_path).join(format!(".traylet-{hash}.sock"));
+    if candidate.to_string_lossy().len() < 95 {
+        return candidate;
+    }
+    if let Some(app_dir) = dirs_fallback_dir() {
+        let _ = std::fs::create_dir_all(&app_dir);
+        let p = app_dir.join(format!(".traylet-{hash}.sock"));
+        if p.to_string_lossy().len() < 95 {
+            return p;
+        }
+    }
+    std::env::temp_dir().join(format!("traylet-{hash}.sock"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn spawn_macos_custom_focus_listener(
+    config_path: &Path,
+    focus_settings_tx: tokio::sync::broadcast::Sender<()>,
+) {
+    use std::os::unix::net::UnixListener;
+    let hash = config_path_hash(config_path);
+    let sock_path = macos_custom_socket_path(config_path, &hash);
+    let _ = std::fs::remove_file(&sock_path);
+    std::thread::spawn(move || {
+        let Ok(listener) = UnixListener::bind(&sock_path) else {
+            return;
+        };
+        for stream in listener.incoming() {
+            if stream.is_ok() {
+                let _ = focus_settings_tx.send(());
+            }
+        }
+    });
+}
+
+fn autostart_exe_path() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(appimage) = std::env::var("APPIMAGE") {
+        let trimmed = appimage.trim();
+        if !trimmed.is_empty() {
+            return Ok(quote_if_needed(trimmed));
+        }
+    }
+
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_str = exe.to_string_lossy().to_string();
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(quote_if_needed(&exe_str))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(exe_str)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn quote_if_needed(raw: &str) -> String {
+    if raw.chars().any(char::is_whitespace) && !raw.starts_with('"') {
+        format!("\"{}\"", raw.replace('"', "\\\""))
+    } else {
+        raw.to_string()
+    }
+}
+
+pub fn build_auto_launch() -> Result<AutoLaunch, String> {
+    let exe_str = autostart_exe_path()?;
     let mut builder = AutoLaunchBuilder::new();
     builder.set_app_name("Traylet");
     builder.set_app_path(&exe_str);

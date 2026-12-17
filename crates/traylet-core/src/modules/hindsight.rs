@@ -382,8 +382,8 @@ struct InternalState {
     latest_release: Option<ReleaseInfo>,
     updated_at: Option<DateTime<Utc>>,
     view_open: bool,
-    memory_history_cache: HashMap<String, MemoryTimeseriesResponse>,
-    llm_history_cache: HashMap<String, LlmStatsResponse>,
+    memory_history_cache: HashMap<String, (DateTime<Utc>, MemoryTimeseriesResponse)>,
+    llm_history_cache: HashMap<String, (DateTime<Utc>, LlmStatsResponse)>,
     history_at: Option<DateTime<Utc>>,
     history_bank_key: String,
     last_update_check: Option<DateTime<Utc>>,
@@ -977,7 +977,7 @@ impl HindsightModule {
         }
 
         // Prepare per-bank cache: expire wholesale whenever the previous completed
-        // snapshot is >= 60s stale; otherwise retain valid bank IDs for partial retry.
+        // snapshot is >= 60s stale; otherwise prune individual entries >= 60s old.
         let (mut mem_cache, mut llm_cache) = {
             let st = self.state.read().expect("lock poisoned");
             if stale_history {
@@ -987,13 +987,17 @@ impl HindsightModule {
                 let m = st
                     .memory_history_cache
                     .iter()
-                    .filter(|(k, _)| ids.contains(k.as_str()))
+                    .filter(|(k, (fetched_at, _))| {
+                        ids.contains(k.as_str()) && (now - *fetched_at).num_seconds() < 60
+                    })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 let l = st
                     .llm_history_cache
                     .iter()
-                    .filter(|(k, _)| ids.contains(k.as_str()))
+                    .filter(|(k, (fetched_at, _))| {
+                        ids.contains(k.as_str()) && (now - *fetched_at).num_seconds() < 60
+                    })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 (m, l)
@@ -1006,7 +1010,7 @@ impl HindsightModule {
                 let path = format!("/v1/default/banks/{encoded}/stats/memories-timeseries?period=7d");
                 if let Ok(bytes) = self.fetch(&cfg.api_url, &path, tok, "application/json").await {
                     if let Ok(parsed) = serde_json::from_slice::<MemoryTimeseriesResponse>(&bytes) {
-                        mem_cache.insert(bank_id.clone(), parsed);
+                        mem_cache.insert(bank_id.clone(), (now, parsed));
                     }
                 }
             }
@@ -1014,16 +1018,21 @@ impl HindsightModule {
                 let path = format!("/v1/default/banks/{encoded}/llm-requests/stats?period=7d");
                 if let Ok(bytes) = self.fetch(&cfg.api_url, &path, tok, "application/json").await {
                     if let Ok(parsed) = serde_json::from_slice::<LlmStatsResponse>(&bytes) {
-                        llm_cache.insert(bank_id.clone(), parsed);
+                        llm_cache.insert(bank_id.clone(), (now, parsed));
                     }
                 }
             }
         }
 
-        let mem_responses: Vec<&MemoryTimeseriesResponse> =
-            banks.iter().filter_map(|id| mem_cache.get(id)).collect();
+        let mem_responses: Vec<&MemoryTimeseriesResponse> = banks
+            .iter()
+            .filter_map(|id| mem_cache.get(id).map(|(_, resp)| resp))
+            .collect();
         let llm_responses: Vec<&LlmStatsResponse> = if include_llm {
-            banks.iter().filter_map(|id| llm_cache.get(id)).collect()
+            banks
+                .iter()
+                .filter_map(|id| llm_cache.get(id).map(|(_, resp)| resp))
+                .collect()
         } else {
             Vec::new()
         };
@@ -1491,13 +1500,10 @@ fn aggregate_history(
         if let Some(buckets) = &resp.buckets {
             h.memory_available = true;
             for b in buckets.iter().take(400) {
-                let Some(t) = b.time.as_deref() else {
+                let Some(key) = b.time.as_deref().and_then(|t| t.get(..10)) else {
                     continue;
                 };
-                if t.len() < 10 {
-                    continue;
-                }
-                let Some(&idx) = index_by_key.get(&t[..10]) else {
+                let Some(&idx) = index_by_key.get(key) else {
                     continue;
                 };
                 let facts = clamp_u64(b.world.unwrap_or(0))
@@ -1514,13 +1520,10 @@ fn aggregate_history(
         if let Some(buckets) = &resp.buckets {
             h.llm_available = true;
             for b in buckets.iter().take(400) {
-                let Some(t) = b.time.as_deref() else {
+                let Some(key) = b.time.as_deref().and_then(|t| t.get(..10)) else {
                     continue;
                 };
-                if t.len() < 10 {
-                    continue;
-                }
-                let Some(&idx) = index_by_key.get(&t[..10]) else {
+                let Some(&idx) = index_by_key.get(key) else {
                     continue;
                 };
                 let inp = b.tokens.as_ref().and_then(|tk| tk.input).map(clamp_u64).unwrap_or(0);

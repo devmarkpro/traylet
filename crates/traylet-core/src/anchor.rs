@@ -30,9 +30,26 @@ pub enum AnchorSide {
     Right,
 }
 
-/// Detect which edge of the monitor holds the taskbar/menu bar by comparing
-/// full monitor bounds against its usable work area.
+/// Detect which edge of the monitor holds the taskbar/menu bar by checking the
+/// icon's position relative to `work_area`, falling back to work-area gaps and
+/// vertical half when auto-hidden.
 pub fn infer_anchor_side(monitor: RectI32, work_area: RectI32, icon_rect: RectI32) -> AnchorSide {
+    let icon_cx = icon_rect.x + icon_rect.width / 2;
+    let icon_cy = icon_rect.y + icon_rect.height / 2;
+
+    if icon_cy < work_area.y {
+        return AnchorSide::Top;
+    }
+    if icon_cy >= work_area.y + work_area.height {
+        return AnchorSide::Bottom;
+    }
+    if icon_cx < work_area.x {
+        return AnchorSide::Left;
+    }
+    if icon_cx >= work_area.x + work_area.width {
+        return AnchorSide::Right;
+    }
+
     let top_gap = work_area.y.saturating_sub(monitor.y);
     let bottom_gap = (monitor.y + monitor.height).saturating_sub(work_area.y + work_area.height);
     let left_gap = work_area.x.saturating_sub(monitor.x);
@@ -53,7 +70,6 @@ pub fn infer_anchor_side(monitor: RectI32, work_area: RectI32, icon_rect: RectI3
     }
 
     // Fallback when taskbar auto-hides: use icon position relative to work_area center.
-    let icon_cy = icon_rect.y + icon_rect.height / 2;
     let work_cy = work_area.y + work_area.height / 2;
     if icon_cy <= work_cy {
         AnchorSide::Top
