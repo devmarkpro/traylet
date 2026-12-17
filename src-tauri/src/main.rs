@@ -126,17 +126,27 @@ fn main() {
             let handle_theme = app.handle().clone();
             let mut theme_rx = theme_tx.subscribe();
             tauri::async_runtime::spawn(async move {
-                while theme_rx.recv().await.is_ok() {
-                    let theme = HostState::current_theme(&handle_theme);
-                    lifecycle::emit_theme_update(&handle_theme, theme).await;
+                loop {
+                    match theme_rx.recv().await {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let theme = HostState::current_theme(&handle_theme);
+                            lifecycle::emit_theme_update(&handle_theme, theme).await;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
                 }
             });
 
             let handle_focus = app.handle().clone();
             let mut focus_rx = focus_settings_tx.subscribe();
             tauri::async_runtime::spawn(async move {
-                while focus_rx.recv().await.is_ok() {
-                    lifecycle::open_settings_window(&handle_focus, None).await;
+                loop {
+                    match focus_rx.recv().await {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            lifecycle::open_settings_window(&handle_focus, None).await;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
                 }
             });
 
