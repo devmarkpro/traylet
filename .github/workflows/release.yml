@@ -6,8 +6,7 @@ on:
       - "v*"
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   create-release:
@@ -21,11 +20,14 @@ jobs:
 
       - name: Read and validate version
         shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version)")
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$VERSION" ]; then
-            echo "Error: tag '${{ github.ref_name }}' does not match src-tauri/tauri.conf.json version 'v$VERSION'" >&2
+          if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$VERSION" ]; then
+            echo "Error: tag '$REF_NAME' does not match src-tauri/tauri.conf.json version 'v$VERSION'" >&2
             exit 1
           fi
 
