@@ -106,9 +106,11 @@ fn main() {
 
     let _keep_lock = custom_lock;
     app.run(|_app_handle, event| {
-        if let tauri::RunEvent::ExitRequested { api, .. } = event {
-            // Keep running in the tray even when all WebView windows close or are destroyed.
-            api.prevent_exit();
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            // Keep running in the tray when WebView windows close, unless an explicit exit code was requested.
+            if code.is_none() {
+                api.prevent_exit();
+            }
         }
     });
 }

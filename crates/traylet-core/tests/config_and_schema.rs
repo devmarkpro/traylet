@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
-use traylet_core::config::{resolve_config_path_with_env, AppConfig, ConfigError, ConfigStore};
+use traylet_core::config::{
+    canonical_lock_path, resolve_config_path_with_env, AppConfig, ConfigError, ConfigStore,
+};
 use traylet_core::net::{
     build_safe_http_client, clean_token, fetch_bounded_bytes, is_canonical_loopback_host,
-    normalize_base_url, token_allowed_for_url, FetchError,
+    is_safe_external_url, normalize_base_url, token_allowed_for_url, FetchError,
 };
 use traylet_core::schema::{
     validate_module_table, ConfigField, ConfigSchema, ConfigSection, FieldKind, FieldValue,
@@ -247,4 +249,29 @@ fn schema_validation_enforces_int_bounds_and_url_format() {
     assert!(ok_errs.is_empty());
 
     let _unused: BTreeMap<String, String> = BTreeMap::new();
+}
+
+#[test]
+fn canonical_lock_path_matches_before_and_after_file_creation() {
+    let dir = TempDir::new().unwrap();
+    let nested = dir.path().join("sub").join("nested").join("config.toml");
+    let before = canonical_lock_path(&nested);
+    fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    fs::write(&nested, "version = 1\n").unwrap();
+    let after = canonical_lock_path(&nested);
+    assert_eq!(before, after);
+
+    // Dot segments also normalize consistently
+    let dotted = dir.path().join("sub").join(".").join("nested").join("config.toml");
+    assert_eq!(canonical_lock_path(&dotted), after);
+}
+
+#[test]
+fn safe_external_url_allows_only_http_and_https() {
+    assert!(is_safe_external_url("http://127.0.0.1:9999/banks/test"));
+    assert!(is_safe_external_url("https://github.com/hindsightai/hindsight/releases"));
+    assert!(!is_safe_external_url("file:///etc/passwd"));
+    assert!(!is_safe_external_url("javascript:alert(1)"));
+    assert!(!is_safe_external_url("ms-msdt:/id"));
+    assert!(!is_safe_external_url("not a url"));
 }

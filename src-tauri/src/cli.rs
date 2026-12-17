@@ -123,7 +123,7 @@ pub fn parse_and_handle_headless() -> CliOptions {
 }
 
 pub fn config_path_hash(path: &Path) -> String {
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = traylet_core::config::canonical_lock_path(path);
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
     let bytes = hasher.finalize();

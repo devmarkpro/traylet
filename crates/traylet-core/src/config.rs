@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 use toml_edit::{DocumentMut, Item, Table, Value};
@@ -105,6 +105,47 @@ pub fn resolve_config_path_with_env(
     }
 
     PathBuf::from("traylet-config.toml")
+}
+
+/// Normalize a config path deterministically before or after the file exists on disk,
+/// canonicalizing the deepest existing ancestor so relative paths produce identical hashes.
+pub fn canonical_lock_path(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+
+    let mut clean = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            other => clean.push(other.as_os_str()),
+        }
+    }
+
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut probe = clean.as_path();
+    while !probe.exists() {
+        if let Some(name) = probe.file_name() {
+            tail.push(name.to_os_string());
+        }
+        match probe.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => probe = parent,
+            _ => break,
+        }
+    }
+
+    let mut base = fs::canonicalize(probe).unwrap_or_else(|_| probe.to_path_buf());
+    for part in tail.into_iter().rev() {
+        base.push(part);
+    }
+    base
 }
 
 /// Persistence helper for loading and atomically saving `config.toml`.

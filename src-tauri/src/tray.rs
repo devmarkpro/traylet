@@ -324,7 +324,7 @@ fn handle_module_menu_event(app: &AppHandle, module_id: &str, event_id: &str) {
             } else {
                 state.hindsight.read().expect("lock poisoned").config().dashboard_url
             };
-            if !url.is_empty() {
+            if traylet_core::net::is_safe_external_url(&url) {
                 let _ = app.opener().open_url(url, None::<&str>);
             }
             return;

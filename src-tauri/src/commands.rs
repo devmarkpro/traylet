@@ -206,6 +206,9 @@ pub async fn open_settings(app: AppHandle, module_id: Option<String>) {
 
 #[tauri::command]
 pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !traylet_core::net::is_safe_external_url(&url) {
+        return Err("Refusing to open non-HTTP(S) URL".to_string());
+    }
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
@@ -300,7 +303,7 @@ pub async fn spawn_poll_loops(app: &AppHandle) {
                 }
             }
         });
-        new_handles.push(jh.abort_handle());
+        new_handles.push(jh);
     }
 
     if ConfigStore::is_module_enabled(&cfg, HINDSIGHT_MODULE_ID, true) {
@@ -327,7 +330,7 @@ pub async fn spawn_poll_loops(app: &AppHandle) {
                 }
             }
         });
-        new_handles.push(jh.abort_handle());
+        new_handles.push(jh);
     }
 
     *state.poll_tasks.lock().await = new_handles;

@@ -1,11 +1,11 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
+use tauri::async_runtime::JoinHandle;
 use tauri::tray::TrayIcon;
 use tauri::AppHandle;
-use tokio::sync::{broadcast, Notify};
-use tokio::task::{AbortHandle, JoinHandle};
+use tokio::sync::{broadcast, Mutex, Notify};
 use traylet_core::anchor::RectI32;
 use traylet_core::config::{AppConfig, ConfigStore};
 use traylet_core::icon::IconTheme;
@@ -38,7 +38,7 @@ pub struct HostState {
     pub last_anchor_rect: Mutex<Option<RectI32>>,
     pub teardown_task: Mutex<Option<JoinHandle<()>>>,
     pub tray_icons: Mutex<HashMap<String, TrayIcon>>,
-    pub poll_tasks: Mutex<Vec<AbortHandle>>,
+    pub poll_tasks: Mutex<Vec<JoinHandle<()>>>,
     pub wake_tx: broadcast::Sender<()>,
     pub hindsight_notify: Arc<Notify>,
 }

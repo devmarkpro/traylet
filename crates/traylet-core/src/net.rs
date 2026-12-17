@@ -110,6 +110,15 @@ pub fn token_allowed_for_url(url_str: &str) -> bool {
     false
 }
 
+/// Return true if `raw` is a syntactically valid `http://` or `https://` URL safe for OS opener.
+pub fn is_safe_external_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed.host_str().map(|h| !h.is_empty()).unwrap_or(false)
+}
+
 /// Percent-encode a URL path segment using RFC 3986 unreserved characters (`A-Za-z0-9-._~`).
 pub fn encode_path_segment(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
