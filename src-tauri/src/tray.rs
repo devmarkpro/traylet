@@ -53,8 +53,7 @@ async fn register_neutral_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&settings_item, &quit_item])?;
 
     let tray = TrayIconBuilder::with_id(NEUTRAL_TRAY_ID)
-        .icon(icon)
-        .icon_as_template(cfg!(target_os = "macos"))
+        .icon_templated(icon)
         .tooltip("Traylet (all modules disabled)")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "linux"))
@@ -107,19 +106,18 @@ async fn register_module_tray(app: &AppHandle, module_id: &str) -> tauri::Result
     };
 
     let menu = build_module_menu(app, module_id, &presentation)?;
-    let mut builder = TrayIconBuilder::with_id(module_id)
-        .icon(to_tauri_image(rgba_icon))
-        .icon_as_template(cfg!(target_os = "macos"))
+    let builder = TrayIconBuilder::with_id(module_id)
+        .icon_templated(to_tauri_image(rgba_icon))
         .tooltip(&presentation.tooltip)
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "linux"));
 
     #[cfg(target_os = "macos")]
-    {
-        if !presentation.macos_title.is_empty() {
-            builder = builder.title(&presentation.macos_title);
-        }
-    }
+    let builder = if !presentation.macos_title.is_empty() {
+        builder.title(&presentation.macos_title)
+    } else {
+        builder
+    };
 
     let mod_id_menu = module_id.to_string();
     let mod_id_click = module_id.to_string();
@@ -189,8 +187,11 @@ pub async fn update_tray_visual(app: &AppHandle, module_id: &str) -> tauri::Resu
         return Ok(());
     };
 
-    let _ = tray.set_icon(Some(to_tauri_image(rgba_icon)));
-    let _ = tray.set_icon_as_template(use_template);
+    if use_template {
+        let _ = tray.set_icon_templated(Some(to_tauri_image(rgba_icon)));
+    } else {
+        let _ = tray.set_icon(Some(to_tauri_image(rgba_icon)));
+    }
     let _ = tray.set_tooltip(Some(&presentation.tooltip));
 
     #[cfg(target_os = "macos")]

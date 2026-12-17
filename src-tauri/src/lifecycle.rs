@@ -59,10 +59,8 @@ pub async fn open_or_toggle_popover(
             return;
         }
 
-        if let Some(prev) = previous_active.as_deref() {
-            if prev != module_id {
-                set_module_view_open(&state, prev, false).await;
-            }
+        if let Some(prev) = previous_active.as_deref().filter(|prev| *prev != module_id) {
+            set_module_view_open(&state, prev, false).await;
         }
 
         *state.active_popover_module.lock().await = Some(module_id.to_string());
@@ -82,7 +80,7 @@ pub async fn open_or_toggle_popover(
     let (w, h) = popover_logical_size(module_id);
     let url = WebviewUrl::App(format!("index.html#/popover/{module_id}").into());
 
-    let mut builder = WebviewWindowBuilder::new(app, POPOVER_LABEL, url)
+    let builder = WebviewWindowBuilder::new(app, POPOVER_LABEL, url)
         .title(if module_id == HINDSIGHT_MODULE_ID {
             "Hindsight Monitor"
         } else {
@@ -95,9 +93,7 @@ pub async fn open_or_toggle_popover(
         .skip_taskbar(true);
 
     #[cfg(not(target_os = "linux"))]
-    {
-        builder = builder.transparent(true).always_on_top(true);
-    }
+    let builder = builder.transparent(true).always_on_top(true);
 
     let Ok(win) = builder.build() else {
         return;
@@ -133,8 +129,9 @@ pub async fn hide_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(POPOVER_LABEL) {
         let _ = win.hide();
     }
-    if let Some(active) = state.active_popover_module.lock().await.as_deref() {
-        set_module_view_open(&state, active, false).await;
+    let active = state.active_popover_module.lock().await.clone();
+    if let Some(active) = active {
+        set_module_view_open(&state, &active, false).await;
     }
     schedule_idle_teardown(app.clone()).await;
 }
@@ -159,10 +156,11 @@ async fn schedule_idle_teardown(app: AppHandle) {
     let app_c = app.clone();
     let handle = tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
-        if let Some(win) = app_c.get_webview_window(POPOVER_LABEL) {
-            if !win.is_visible().unwrap_or(false) {
-                let _ = win.destroy();
-            }
+        if let Some(win) = app_c
+            .get_webview_window(POPOVER_LABEL)
+            .filter(|w| !w.is_visible().unwrap_or(false))
+        {
+            let _ = win.destroy();
         }
     });
     *state.teardown_task.lock().await = Some(handle);
@@ -184,7 +182,7 @@ pub async fn open_settings_window(app: &AppHandle, tab: Option<&str>) {
 
     let (w, h) = settings_logical_size();
     let url = WebviewUrl::App(format!("index.html{route}").into());
-    let mut builder = WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
+    let builder = WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
         .title("Traylet Settings")
         .inner_size(w, h)
         .min_inner_size(480.0, 380.0)
@@ -194,9 +192,7 @@ pub async fn open_settings_window(app: &AppHandle, tab: Option<&str>) {
         .center();
 
     #[cfg(target_os = "macos")]
-    {
-        builder = builder.transparent(true);
-    }
+    let builder = builder.transparent(true);
 
     if let Ok(win) = builder.build() {
         vibrancy::apply_settings_surface(&win);
@@ -207,16 +203,19 @@ pub fn notify_ui_ready(app: &AppHandle, window_label: &str) {
     if let Some(win) = app.get_webview_window(window_label) {
         if window_label == POPOVER_LABEL {
             let state = app.state::<HostState>();
-            if let Ok(guard) = state.active_popover_module.try_lock() {
-                if let Some(mod_id) = guard.as_deref() {
-                    let (w, h) = popover_logical_size(mod_id);
-                    let anchor = state
-                        .last_anchor_rect
-                        .try_lock()
-                        .ok()
-                        .and_then(|g| *g);
-                    position_popover_if_anchored(&win, anchor, w, h);
-                }
+            if let Some(mod_id) = state
+                .active_popover_module
+                .try_lock()
+                .ok()
+                .and_then(|g| g.clone())
+            {
+                let (w, h) = popover_logical_size(&mod_id);
+                let anchor = state
+                    .last_anchor_rect
+                    .try_lock()
+                    .ok()
+                    .and_then(|g| *g);
+                position_popover_if_anchored(&win, anchor, w, h);
             }
         }
         let _ = win.show();

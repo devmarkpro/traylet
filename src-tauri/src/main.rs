@@ -9,7 +9,7 @@ mod vibrancy;
 mod wake;
 
 use state::HostState;
-use traylet_core::config::{AppConfig, ConfigStore};
+use traylet_core::config::ConfigStore;
 
 fn main() {
     let cli_opts = cli::parse_and_handle_headless();
@@ -40,24 +40,24 @@ fn main() {
         }
     };
     let first_run = loaded_opt.is_none();
-    let initial_config = loaded_opt.unwrap_or_else(AppConfig::default);
+    let initial_config = loaded_opt.unwrap_or_default();
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());
 
     if !cli_opts.custom_config_passed {
-        let mut si = tauri_plugin_single_instance::Builder::new().callback(|app, _args, _cwd| {
+        let si = tauri_plugin_single_instance::Builder::new().callback(|app, _args, _cwd| {
             let app_c = app.clone();
             tauri::async_runtime::spawn(async move {
                 lifecycle::open_settings_window(&app_c, None).await;
             });
         });
         #[cfg(target_os = "linux")]
-        {
+        let si = {
             let hash = cli::config_path_hash(&cli_opts.config_path);
-            si = si.dbus_id(format!("io.github.devmarkpro.traylet.c{hash}"));
-        }
+            si.dbus_id(format!("io.github.devmarkpro.traylet.c{hash}"))
+        };
         builder = builder.plugin(si.build());
     }
 
@@ -87,7 +87,7 @@ fn main() {
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             wake::spawn_wake_listener(wake_tx);
 

@@ -31,12 +31,11 @@ fn spawn_windows_wake_listener(wake_tx: broadcast::Sender<()>) {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if msg == WM_POWERBROADCAST {
-            let wp = wparam as u32;
-            if wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND {
-                if let Some(tx) = WAKE_TX.get() {
-                    let _ = tx.send(());
-                }
+        if msg == WM_POWERBROADCAST
+            && matches!(wparam as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND)
+        {
+            if let Some(tx) = WAKE_TX.get() {
+                let _ = tx.send(());
             }
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -81,21 +80,21 @@ fn spawn_macos_wake_listener(wake_tx: broadcast::Sender<()>) {
     use objc2_foundation::NSNotification;
     use std::ptr::NonNull;
 
-    unsafe {
-        let workspace = NSWorkspace::sharedWorkspace();
-        let center = workspace.notificationCenter();
-        let block = RcBlock::new(move |_notif: NonNull<NSNotification>| {
-            let _ = wake_tx.send(());
-        });
-        let observer = center.addObserverForName_object_queue_usingBlock(
+    let workspace = NSWorkspace::sharedWorkspace();
+    let center = workspace.notificationCenter();
+    let block = RcBlock::new(move |_notif: NonNull<NSNotification>| {
+        let _ = wake_tx.send(());
+    });
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
             Some(NSWorkspaceDidWakeNotification),
             None,
             None,
             &block,
-        );
-        // Keep observer alive for process lifetime
-        std::mem::forget(observer);
-    }
+        )
+    };
+    // Keep observer alive for process lifetime
+    std::mem::forget(observer);
 }
 
 #[cfg(target_os = "linux")]
@@ -119,10 +118,8 @@ fn spawn_linux_wake_listener(wake_tx: broadcast::Sender<()>) {
             return;
         };
         while let Some(msg) = stream.next().await {
-            if let Ok(going_to_sleep) = msg.body().deserialize::<bool>() {
-                if !going_to_sleep {
-                    let _ = wake_tx.send(());
-                }
+            if matches!(msg.body().deserialize::<bool>(), Ok(false)) {
+                let _ = wake_tx.send(());
             }
         }
     });

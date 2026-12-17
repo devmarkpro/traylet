@@ -337,7 +337,5 @@ pub async fn spawn_poll_loops(app: &AppHandle) {
 }
 
 fn json_to_toml(val: &serde_json::Value) -> Result<toml::Value, String> {
-    let serialized = serde_json::to_string(val).map_err(|e| e.to_string())?;
-    let round: serde_json::Value = serde_json::from_str(&serialized).map_err(|e| e.to_string())?;
-    toml::Value::try_from(round).map_err(|e| e.to_string())
+    toml::Value::try_from(val).map_err(|e| e.to_string())
 }

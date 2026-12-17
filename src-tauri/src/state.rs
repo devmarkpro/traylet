@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use tauri::async_runtime::JoinHandle;
 use tauri::tray::TrayIcon;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::sync::{broadcast, Mutex, Notify};
 use traylet_core::anchor::RectI32;
 use traylet_core::config::{AppConfig, ConfigStore};
@@ -89,16 +89,12 @@ impl HostState {
     }
 
     pub fn current_theme(app: &AppHandle) -> &'static str {
-        if let Some(win) = app
+        if let Some(tauri::Theme::Light) = app
             .get_webview_window("popover")
             .or_else(|| app.get_webview_window("settings"))
+            .and_then(|win| win.theme().ok())
         {
-            if let Ok(theme) = win.theme() {
-                return match theme {
-                    tauri::Theme::Light => "light",
-                    _ => "dark",
-                };
-            }
+            return "light";
         }
         "dark"
     }
@@ -119,5 +115,3 @@ impl HostState {
         }
     }
 }
-
-use tauri::Manager;
