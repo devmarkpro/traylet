@@ -217,7 +217,6 @@ impl ActivityWatchController for SystemAwController {
     async fn stop_all(&self) -> Result<(), String> {
         #[cfg(target_os = "windows")]
         {
-            use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let _ = tokio::process::Command::new("taskkill")
                 .args(["/IM", "aw-qt.exe", "/T"])

@@ -67,14 +67,14 @@ async fn register_neutral_tray(app: &AppHandle) -> tauri::Result<()> {
             "traylet:quit" => app.exit(0),
             _ => {}
         })
-        .on_tray_icon_event(|app, event| {
+        .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                let app_c = app.clone();
+                let app_c = tray.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
                     lifecycle::open_settings_window(&app_c, None).await;
                 });
