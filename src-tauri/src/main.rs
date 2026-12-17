@@ -87,7 +87,7 @@ fn main() {
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             wake::spawn_wake_listener(wake_tx);
 
